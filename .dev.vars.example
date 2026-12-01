@@ -1,0 +1,14 @@
+SUPABASE_URL=https://YOUR-PROJECT.supabase.co
+SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SECRET_KEY=
+DATABASE_URL=
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET=
+
+# Enable only after backup and retention checks pass.
+RETENTION_ENABLED=false
+
+# Optional browser push settings
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:work-address@example.com
