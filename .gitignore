@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.wrangler/
+.env*
+.dev.vars*
+!.env.example
+!.dev.vars.example
+/reference data/
+.npm-cache/
+wrangler-local.log
+/wrangler.production.jsonc
+/guardium-deployment.local.json
+/docs/superpowers/plans/
+/guardium-inventory-prd.html

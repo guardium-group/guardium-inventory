@@ -1,0 +1,455 @@
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import postgres from 'postgres'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
+import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
+import { toCsv } from './report-format'
+import { movementKinds,permissionNames,stockDelta } from './domain'
+type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
+type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
+type Row={id:string;kind:string;data:Record<string,any>;created_at:string;updated_at:string;closed_at:string|null}
+type Db=ReturnType<typeof drizzle>
+type Tx=Parameters<Parameters<Db['transaction']>[0]>[0]
+const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff}}>()
+class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400){super(message)}}
+const uuid=z.uuid(), short=z.string().trim().min(1).max(250), blank=z.string().max(250), qty=z.number().int().positive().max(1000000)
+const line=z.object({item:uuid,quantity:qty})
+const schemas={
+ item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false)}),
+ manufacturer:z.object({name:short}),location:z.object({name:short,type:z.enum(['room','shelf','bin'])}),reason:z.object({name:short}),
+ employee:z.object({name:short,phone:blank,number:blank,group:blank,ended:z.iso.date().nullable()}),
+ site:z.object({name:short,checklist:z.array(short).min(1).max(100)}),
+ supplier:z.object({name:short,email:blank,phone:blank,notes:blank}),
+ order:z.object({supplier:uuid,lines:z.array(line).min(1).max(50)}),
+ terms:z.object({body:z.string().min(20).max(10000)}),asset:z.object({tag:short,item:uuid,serial:blank})
+}
+const permissions={item:'inventory',manufacturer:'inventory',location:'inventory',reason:'inventory',asset:'inventory',employee:'people',site:'sites',supplier:'purchasing',order:'purchasing',terms:'admin',request:'approve',check:'check'} as const
+const can=(s:Staff,...p:string[])=>s.superadmin||p.some(x=>s.permissions.includes(x))
+function need(s:Staff,...p:string[]){if(!can(s,...p))throw new Fault('Permission required',403)}
+const siteAccess=(s:Staff,id:string)=>can(s,'sites')||s.sites.includes(id)
+const j=JSON.stringify
+async function row(db:Db|Tx,id:string,kind:string,lock=false){
+ const [r]=await db.execute<Row>(sql`select * from inventory.records where id=${id} and kind=${kind} ${lock?sql`for update`:sql``}`)
+ if(!r)throw new Fault('Record not found',404)
+ return r
+}
+async function add(db:Db|Tx,kind:string,data:unknown){
+ const [r]=await db.execute<{id:string}>(sql`insert into inventory.records(kind,data) values(${kind},${j(data)}::jsonb) returning id`)
+ return r.id
+}
+async function audit(db:Db|Tx,s:Staff,action:string,id:string|null=null){
+ await db.execute(sql`insert into inventory.audit(actor,action,record) values(${s.id},${action},${id})`)
+}
+async function claim(tx:Tx,id:string,s:Staff,action:string){
+ const r=await tx.execute(sql`insert into inventory.commands(id,actor,action) values(${id},${s.id},${action}) on conflict do nothing returning id`)
+ if(r.length)return true
+ const previous=await tx.execute(sql`select id from inventory.commands where id=${id} and actor=${s.id} and action=${action}`)
+ if(!previous.length)throw new Fault('Operation ID already in use',409)
+ return false
+}
+app.use('/api/*',async(c,next)=>{c.header('Cache-Control','no-store');await next()})
+app.get('/api/config',c=>c.json({url:c.env.SUPABASE_URL,key:c.env.SUPABASE_PUBLISHABLE_KEY,turnstile:c.env.TURNSTILE_SITE_KEY}))
+app.use('/api/*',async(c,next)=>{
+ const databaseUrl=c.env.HYPERDRIVE?.connectionString||c.env.DATABASE_URL
+ if(!databaseUrl)throw new Fault('Database is not configured',503)
+ const client=postgres(databaseUrl,{prepare:false,max:1,connect_timeout:8,fetch_types:false})
+ c.set('db',drizzle(client))
+ try{await next()}finally{await client.end({timeout:1})}
+})
+app.get('/api/public/catalogue',async c=>c.json(await c.var.db.execute(sql`select id,data->>'name' name,data->>'size' size from inventory.records where kind='item' and data->>'requestable'='true' and data->>'category'='uniform' order by name,size`)))
+app.post('/api/public/requests',async c=>{
+ const limiter=c.env.PUBLIC_REQUEST_LIMIT
+ if(limiter&&!(await limiter.limit({key:c.req.header('cf-connecting-ip')||'local'})).success)throw new Fault('Too many requests. Try again shortly.',429)
+ const b=z.object({name:short,phone:z.string().regex(/^[+0-9(). -]{7,25}$/),signature:short,lines:z.array(line).min(1).max(25),token:z.string().min(1).max(2500)}).parse(await c.req.json())
+ if(!c.env.TURNSTILE_SECRET)throw new Fault('Verification unavailable',503)
+ const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:c.env.TURNSTILE_SECRET,response:b.token})})
+ const verification=await res.json() as {success:boolean;hostname?:string}
+ if(!verification.success||(new URL(c.req.url).hostname==='staff.guardiumsecurity.com'&&verification.hostname!=='staff.guardiumsecurity.com'))throw new Fault('Complete verification again')
+ const {token,...data}=b
+ const id=await c.var.db.transaction(async tx=>{
+  if(new Set(b.lines.map(l=>l.item)).size!==b.lines.length)throw new Fault('Combine duplicate item lines')
+  for(const l of b.lines){const r=await row(tx,l.item,'item');if(!r.data.requestable||r.data.category!=='uniform')throw new Fault('Item is unavailable for requests')}
+  return add(tx,'request',{...data,status:'pending',issued:{}})
+ })
+ await notify(c.var.db,c.env,['approve']).catch(()=>undefined)
+ return c.json({id},201)
+})
+app.post('/api/onboarding/password',async c=>{
+ const token=c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+ if(!token)throw new Fault('Sign in with your temporary password first',401)
+ const authOptions={persistSession:false,autoRefreshToken:false}
+ const proof=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_PUBLISHABLE_KEY,{auth:authOptions})
+ const {data:session,error:sessionError}=await proof.auth.getClaims(token)
+ if(sessionError||!session?.claims.sub)throw new Fault('Sign in with your temporary password again',401)
+ const id=session.claims.sub
+ const limiter=c.env.PUBLIC_REQUEST_LIMIT
+ if(limiter&&!(await limiter.limit({key:'setup:'+id})).success)throw new Fault('Too many attempts. Wait a minute and try again.',429)
+ const input=newPassword.parse(await c.req.json())
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id},573))`)
+  const active=await tx.execute(sql`select id from inventory.staff where id=${id} and active and auth_after<=${session.claims.iat||0}`)
+  if(!active.length)throw new Fault('Staff access is unavailable',403)
+  const admin=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_SECRET_KEY,{auth:authOptions})
+  const {data:found,error:lookupError}=await admin.auth.admin.getUserById(id)
+  if(lookupError||!found.user?.email)throw new Fault('Password setup could not be verified',403)
+  const user=found.user
+  if(firstSignInState(user.app_metadata)!=='password'||firstSignInState(session.claims.app_metadata)!=='password')throw new Fault('Temporary password setup is no longer available. Contact your administrator.',403)
+  const verified=await proof.auth.signInWithPassword({email:user.email!,password:input.current})
+  if(verified.error||verified.data.user?.id!==id)throw new Fault('The temporary password did not match',401)
+  try{
+   const {error}=await admin.auth.admin.updateUserById(id,{password:input.password,app_metadata:{...user.app_metadata,...completedPasswordMetadata}})
+   if(error)throw new Fault('Could not set that password. Check the password requirements and try again.',400)
+  }finally{await proof.auth.signOut({scope:'local'}).catch(()=>undefined)}
+  await audit(tx,{id,superadmin:false,permissions:[],sites:[]},'staff.initial_password').catch(()=>undefined)
+ })
+ return c.json({ok:true})
+})
+
+app.use('/api/staff/*',async(c,next)=>{
+ const token=c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+ if(!token)throw new Fault('Sign in first',401)
+ const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false}})
+ const {data,error}=await client.auth.getClaims(token)
+ if(error||!data?.claims.sub)throw new Fault('Sign in again',401)
+ if(!staffSessionAllowed(data.claims.aal,data.claims.app_metadata))throw new Fault(firstSignInState(data.claims.app_metadata)==='ready'?'Complete MFA first':'Finish temporary password setup first',403)
+ const [s]=await c.var.db.execute<Staff>(sql`select id,superadmin,permissions,sites from inventory.staff where id=${data.claims.sub} and active and auth_after<=${data.claims.iat||0}`)
+ if(!s)throw new Fault('Staff access is unavailable',403)
+ c.set('staff',s);await next()
+})
+app.get('/api/staff/me',c=>c.json(c.var.staff))
+app.get('/api/staff/accounts',async c=>{if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403);return c.json(await c.var.db.execute(sql`select * from inventory.staff order by email`))})
+app.post('/api/staff/accounts',async c=>{
+ if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403)
+ const b=z.object({id:uuid.optional(),email:z.email(),active:z.boolean(),permissions:z.array(z.enum(permissionNames)),sites:z.array(uuid)}).parse(await c.req.json())
+ if(b.id===c.var.staff.id||(!c.var.staff.superadmin&&b.permissions.includes('admin')))throw new Fault('Account change is restricted',403)
+ let id=b.id
+ const initial=b.id?null:temporaryCredentials()
+ if(!id&&initial){
+  const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false}})
+  const created=await client.auth.admin.createUser({email:b.email,password:initial.password,email_confirm:true,app_metadata:initial.metadata})
+  if(created.error)throw new Fault('Could not create staff account. Check whether that email already exists.',409)
+  id=created.data.user.id
+ }
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`insert into inventory.staff(id,email,active,permissions,sites) values(${id},${b.email},${b.active},array(select jsonb_array_elements_text(${j(b.permissions)}::jsonb)),array(select jsonb_array_elements_text(${j(b.sites)}::jsonb)::uuid)) on conflict(id) do update set active=excluded.active,permissions=excluded.permissions,sites=excluded.sites where not inventory.staff.superadmin`)
+  await audit(tx,c.var.staff,'staff.access',id)
+ })
+ return c.json(initial?{id,temporaryPassword:initial.password,expiresAt:initial.metadata.guardium_temporary_password_until}:{id})
+})
+app.post('/api/staff/accounts/:id/temporary-password',async c=>{
+ const staff=c.var.staff
+ if(!staff.superadmin)throw new Fault('Superadmin access is required',403)
+ const id=uuid.parse(c.req.param('id'))
+ if(id===staff.id)throw new Fault('Use the first administrator recovery procedure',403)
+ const admin=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false}})
+ const replacement=await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id},573))`)
+  const [target]=await tx.execute<{superadmin:boolean}>(sql`select superadmin from inventory.staff where id=${id} and active for update`)
+  if(!target||target.superadmin)throw new Fault('Select an active staff account',409)
+  const {data,error}=await admin.auth.admin.getUserById(id)
+  if(error||!data.user||firstSignInState(data.user.app_metadata)==='ready')throw new Fault('Use password recovery for an account that has finished setup',409)
+  const issued=temporaryCredentials()
+  const updated=await admin.auth.admin.updateUserById(id,{password:issued.password,app_metadata:{...data.user.app_metadata,...issued.metadata}})
+  if(updated.error)throw new Fault('Could not issue a replacement temporary password',409)
+  await tx.execute(sql`update inventory.staff set auth_after=floor(extract(epoch from now()))::int+1 where id=${id}`)
+  await audit(tx,staff,'staff.temporary_password_reissued',id)
+  return issued
+ })
+ return c.json({temporaryPassword:replacement.password,expiresAt:replacement.metadata.guardium_temporary_password_until})
+})
+
+app.post('/api/staff/accounts/:id/recover-mfa',async c=>{
+ const s=c.var.staff
+ if(!s.superadmin)throw new Fault('Superadmin access is required',403)
+ const id=uuid.parse(c.req.param('id'))
+ if(id===s.id)throw new Fault('Use the Supabase recovery procedure for the superadmin account',403)
+ z.object({identityVerified:z.literal(true)}).parse(await c.req.json())
+ const [target]=await c.var.db.execute<{superadmin:boolean}>(sql`select superadmin from inventory.staff where id=${id} and active`)
+ if(!target||target.superadmin)throw new Fault('This staff account cannot be recovered here',409)
+ const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false}})
+ const listed=await client.auth.admin.mfa.listFactors({userId:id})
+ if(listed.error)throw new Fault('Could not list this account’s authenticators',409)
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`update inventory.staff set auth_after=floor(extract(epoch from now()))::int+1 where id=${id}`)
+  await tx.execute(sql`delete from inventory.push_subscriptions where staff_id=${id}`)
+  await audit(tx,s,'staff.mfa_recovery_started',id)
+ })
+ for(const factor of listed.data.factors){
+  const result=await client.auth.admin.mfa.deleteFactor({userId:id,id:factor.id})
+  if(result.error)throw new Fault('Recovery is incomplete. Retry before asking staff to sign in.',409)
+ }
+ await audit(c.var.db,s,'staff.mfa_recovery_completed',id)
+ return c.json({ok:true})
+})
+
+app.get('/api/staff/records',async c=>{
+ const s=c.var.staff
+ const kinds=Object.entries(permissions).filter(([k,p])=>can(s,p)||(['item','location','terms'].includes(k)&&can(s,'issue','approve','purchasing','sites'))||(k==='employee'&&can(s,'approve','issue'))||(k==='request'&&can(s,'issue'))||(['site','check'].includes(k)&&can(s,'check','sites'))).map(([k])=>k)
+ const records=await c.var.db.execute<Row>(sql`select * from inventory.records where kind in (select jsonb_array_elements_text(${j(kinds)}::jsonb)) order by updated_at desc`)
+ return c.json(records.filter(r=>r.kind==='site'?siteAccess(s,r.id):r.kind==='check'?siteAccess(s,r.data.site):r.kind==='terms'&&!can(s,'admin')?r.closed_at===null:true).map(r=>{
+  if(r.kind==='check'&&!can(s,'gps')){const {gps,...data}=r.data;return {...r,data}}
+  return r
+ }))
+})
+app.post('/api/staff/records/:kind',async c=>{
+ const kind=c.req.param('kind') as keyof typeof schemas
+ if(!Object.hasOwn(schemas,kind))throw new Fault('Unknown record type')
+ need(c.var.staff,permissions[kind])
+ const b=z.object({id:uuid.optional(),data:z.unknown()}).parse(await c.req.json())
+ const data=schemas[kind].parse(b.data)
+ const id=await c.var.db.transaction(async tx=>{
+  if(kind==='terms'){await tx.execute(sql`select pg_advisory_xact_lock(511)`);await tx.execute(sql`update inventory.records set closed_at=now() where kind='terms' and closed_at is null`)}
+  if(kind==='order'){const order=schemas.order.parse(data);await row(tx,order.supplier,'supplier');for(const l of order.lines)await row(tx,l.item,'item')}
+  if(kind==='asset'){const asset=schemas.asset.parse(data);if(!(await row(tx,asset.item,'item',true)).data.serialized)throw new Fault('Select a SKU configured for individual asset tracking')}
+  if(!b.id)return add(tx,kind,data)
+  if(['terms','asset','order'].includes(kind))throw new Fault('This record cannot be edited directly')
+  const current=await row(tx,b.id,kind,true)
+  if(kind==='item'&&Boolean(current.data.serialized)!==schemas.item.parse(data).serialized){
+   const used=await tx.execute(sql`select 1 from inventory.stock where item=${b.id} union all select 1 from inventory.records where kind='asset' and data->>'item'=${b.id} limit 1`)
+   if(used.length)throw new Fault('Create a separate SKU to change tracking after stock or asset records exist',409)
+  }
+  await tx.execute(sql`update inventory.records set data=${j(data)}::jsonb,updated_at=now() where id=${b.id}`)
+  return b.id
+ })
+ await audit(c.var.db,c.var.staff,kind+'.save',id)
+ return c.json({id})
+})
+app.post('/api/staff/requests/:id',async c=>{
+ need(c.var.staff,'approve')
+ const id=uuid.parse(c.req.param('id')),b=z.object({status:z.enum(['approved','declined']),employee:uuid.optional()}).parse(await c.req.json())
+ await c.var.db.transaction(async tx=>{
+  if((await row(tx,id,'request',true)).data.status!=='pending')throw new Fault('Request was already reviewed',409)
+  if(b.status==='approved'){if(!b.employee)throw new Fault('Verify the employee first');await row(tx,b.employee,'employee')}
+  await tx.execute(sql`update inventory.records set data=data||${j(b)}::jsonb,closed_at=case when ${b.status}='declined' then now() else null end where id=${id}`)
+  await audit(tx,c.var.staff,'request.'+b.status,id)
+ })
+ return c.json({ok:true})
+})
+async function updateBalance(tx:Tx,item:string,at:string,a:number,i:number){
+ const loc=await tx.execute(sql`select id from inventory.records where id=${at} and kind in ('location','site')`)
+ if(!loc.length)throw new Fault('Invalid stock location')
+ await tx.execute(sql`insert into inventory.stock values(${item},${at},0,0) on conflict do nothing`)
+ const changed=await tx.execute(sql`update inventory.stock set available=available+${a},inspection=inspection+${i} where item=${item} and location=${at} and available+${a}>=0 and inspection+${i}>=0 returning item`)
+ if(!changed.length)throw new Fault('Insufficient stock',409)
+}
+const movement=z.object({id:uuid,item:uuid,location:uuid,destination:uuid.optional(),employee:uuid.optional(),request:uuid.optional(),order:uuid.optional(),asset:uuid.optional(),kind:z.enum(movementKinds),quantity:qty,reason:short,condition:blank.optional(),signature:short.optional(),terms:uuid.optional(),accepted:z.boolean().optional()})
+app.get('/api/staff/stock',async c=>{need(c.var.staff,'inventory','issue','purchasing','sites');return c.json(await c.var.db.execute(sql`select * from inventory.stock`))})
+app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select * from inventory.movements order by created_at desc limit 500`))})
+app.post('/api/staff/movements',async c=>{
+ const b=movement.parse(await c.req.json()),s=c.var.staff
+ if(b.order&&b.kind!=='receive')throw new Fault('Purchase orders only accept receipts')
+ const employeeKinds=['issue','return','lost','damaged']
+ need(s,b.order?'purchasing':employeeKinds.includes(b.kind)?'issue':'inventory')
+ await c.var.db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'movement'))return
+  const sku=await row(tx,b.item,'item',true)
+  if(Boolean(sku.data.serialized)!==Boolean(b.asset))throw new Fault(sku.data.serialized?'Select a serialized asset for this SKU':'This SKU is tracked by quantity')
+  if(employeeKinds.includes(b.kind)&&!b.employee)throw new Fault('Select an employee')
+  if(b.employee)await row(tx,b.employee,'employee',true)
+  if(b.kind==='issue'){
+   if(!b.accepted||!b.signature||!b.terms)throw new Fault('Employee acknowledgement is required')
+   if((await row(tx,b.terms,'terms',true)).closed_at)throw new Fault('Reload current terms',409)
+  }
+  if(['return','lost','damaged'].includes(b.kind)){
+   if(!b.condition)throw new Fault('Record the condition')
+   const [r]=await tx.execute<{outstanding:number}>(sql`select coalesce(sum(case when kind='issue' then quantity else -quantity end),0)::int outstanding from inventory.movements where employee=${b.employee} and item=${b.item} and kind in ('issue','return','lost','damaged')`)
+   if(r.outstanding<b.quantity)throw new Fault('Quantity exceeds outstanding items',409)
+  }
+  if(b.request){
+   const r=await row(tx,b.request,'request',true)
+   if(b.kind!=='issue'||!['approved','partial'].includes(r.data.status)||r.data.employee!==b.employee)throw new Fault('Request cannot be issued',409)
+   const issued={...r.data.issued,[b.item]:(r.data.issued?.[b.item]??0)+b.quantity}
+   if(!r.data.lines.some((l:z.infer<typeof line>)=>l.item===b.item&&issued[b.item]<=l.quantity))throw new Fault('Quantity exceeds request',409)
+   const done=r.data.lines.every((l:z.infer<typeof line>)=>issued[l.item]===l.quantity)
+   await tx.execute(sql`update inventory.records set data=data||${j({issued,status:done?'issued':'partial'})}::jsonb,closed_at=case when ${done} then now() else null end where id=${b.request}`)
+  }
+  if(b.order){
+   const r=await row(tx,b.order,'order',true)
+   if(b.kind!=='receive'||r.closed_at)throw new Fault('Order cannot be received',409)
+   const lines=r.data.lines as z.infer<typeof line>[]
+   const received={...r.data.received,[b.item]:(r.data.received?.[b.item]??0)+b.quantity}
+   if(received[b.item]>lines.filter(l=>l.item===b.item).reduce((sum,l)=>sum+l.quantity,0))throw new Fault('Quantity exceeds order',409)
+   const done=lines.every(l=>received[l.item]>=l.quantity)
+   await tx.execute(sql`update inventory.records set data=data||${j({received,status:done?'received':'partial'})}::jsonb,closed_at=case when ${done} then now() else null end where id=${b.order}`)
+  }
+  if(b.asset){
+   const asset=await row(tx,b.asset,'asset',true)
+   const status=({receive:'available',issue:'assigned',return:'inspection',clear:'available',discard:'disposed',lost:'lost',damaged:'damaged',transfer:'available'} as Record<string,string>)[b.kind]
+   if(!status||asset.data.item!==b.item||b.quantity!==1)throw new Fault('Invalid asset movement')
+   const old=asset.data.status
+   const valid=b.kind==='receive'?!old:['issue','transfer'].includes(b.kind)?old==='available'&&asset.data.location===b.location:['clear','discard'].includes(b.kind)?old==='inspection'&&asset.data.location===b.location:old==='assigned'&&asset.data.employee===b.employee
+   if(!valid)throw new Fault('Asset is unavailable for this action',409)
+   await tx.execute(sql`update inventory.records set data=data||${j({status,location:b.kind==='transfer'?b.destination:b.location,employee:b.kind==='issue'?b.employee:null})}::jsonb where id=${b.asset}`)
+  }
+  const [a,i]=stockDelta(b.kind,b.quantity)
+  if(b.kind==='transfer'){
+   if(!b.destination||b.destination===b.location)throw new Fault('Choose a different destination')
+   for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
+  }else await updateBalance(tx,b.item,b.location,a,i)
+  await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
+  await audit(tx,s,'stock.'+b.kind,b.id)
+ })
+ return c.json({ok:true})
+})
+app.post('/api/staff/orders/:id/cancel',async c=>{
+ need(c.var.staff,'purchasing')
+ const id=uuid.parse(c.req.param('id'))
+ await c.var.db.transaction(async tx=>{
+  if((await row(tx,id,'order',true)).closed_at)throw new Fault('Order is closed',409)
+  await tx.execute(sql`update inventory.records set data=data||'{"status":"cancelled"}'::jsonb,closed_at=now() where id=${id}`)
+  await audit(tx,c.var.staff,'order.cancel',id)
+ })
+ return c.json({ok:true})
+})
+app.post('/api/staff/checks',async c=>{
+ const s=c.var.staff;need(s,'check','sites')
+ const b=z.object({id:uuid,site:uuid,version:short,checked:z.iso.datetime(),lines:z.array(z.object({name:short,status:z.enum(['present','missing','damaged']),quantity:z.number().int().min(0).optional(),notes:blank})).min(1).max(100),gps:z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180),accuracy:z.number().nonnegative()}).nullable(),reason:blank}).parse(await c.req.json())
+ if(!siteAccess(s,b.site))throw new Fault('Site access has changed',403)
+ if(!b.gps&&!b.reason.trim())throw new Fault('Record why location is unavailable')
+ await c.var.db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'check'))return
+  await row(tx,b.site,'site')
+  await tx.execute(sql`insert into inventory.records(id,kind,data) values(${b.id},'check',${j({...b,supervisor:s.id})}::jsonb)`)
+  await audit(tx,s,'site.check',b.id)
+ })
+ if(b.lines.some(l=>l.status!=='present'))await notify(c.var.db,c.env,['sites','check'],b.site).catch(()=>undefined)
+ return c.json({ok:true})
+})
+function pushSettings(env:Env):Vapid|undefined{
+ return env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.VAPID_SUBJECT?{publicKey:env.VAPID_PUBLIC_KEY,privateKey:env.VAPID_PRIVATE_KEY,subject:env.VAPID_SUBJECT}:undefined
+}
+async function notify(db:Db,env:Env,permissions:string[],site?:string){
+ const vapid=pushSettings(env)
+ if(!vapid)return
+ const targets=await db.execute<{endpoint:string;subscription:BrowserSubscription}>(sql`select p.endpoint,p.subscription from inventory.push_subscriptions p join inventory.staff s on s.id=p.staff_id
+  where s.active and (s.superadmin or s.permissions && array(select jsonb_array_elements_text(${j(permissions)}::jsonb)))
+  and (${site??null}::uuid is null or s.superadmin or 'sites'=any(s.permissions) or ${site??null}::uuid=any(s.sites)) limit 100`)
+ for(let offset=0;offset<targets.length;offset+=5){
+  await Promise.allSettled(targets.slice(offset,offset+5).map(async target=>{
+   const status=await sendPush(subscriptionSchema.parse(target.subscription),vapid)
+   if(status===404||status===410)await db.execute(sql`delete from inventory.push_subscriptions where endpoint=${target.endpoint}`)
+  }))
+ }
+}
+app.get('/api/staff/push/key',c=>c.json({publicKey:pushSettings(c.env)?.publicKey}))
+app.post('/api/staff/push/subscribe',async c=>{
+ if(!pushSettings(c.env))throw new Fault('Browser notifications are not configured',503)
+ const sub=subscriptionSchema.parse(await c.req.json()),s=c.var.staff
+ await c.var.db.execute(sql`insert into inventory.push_subscriptions(endpoint,staff_id,subscription) values(${sub.endpoint},${s.id},${j(sub)}::jsonb)
+ on conflict(endpoint) do update set staff_id=excluded.staff_id,subscription=excluded.subscription`)
+ return c.json({ok:true})
+})
+app.post('/api/staff/push/unsubscribe',async c=>{
+ const b=z.object({endpoint:z.url()}).parse(await c.req.json())
+ await c.var.db.execute(sql`delete from inventory.push_subscriptions where endpoint=${b.endpoint} and staff_id=${c.var.staff.id}`)
+ return c.json({ok:true})
+})
+
+type ExpiryKind=z.infer<typeof expiryKind>
+const expiryKind=z.enum(['employee','request','check','gps','movement','audit'])
+function exportAllowed(s:Staff,k:ExpiryKind){
+ const mapping={employee:['people'],request:['approve'],check:['check','sites'],gps:['gps'],movement:['inventory','issue'],audit:['admin']}
+ if(k==='gps')return can(s,'gps')&&can(s,'check','sites')
+ return can(s,...mapping[k])
+}
+app.get('/api/staff/expiry',async c=>{
+ need(c.var.staff,'retention')
+ const items=await c.var.db.execute<{id:string;kind:ExpiryKind;expires:string;hold:boolean}>(sql`select * from inventory.expiry where expires<=now()+interval '30 days' order by expires limit 2000`)
+ const visible=[]
+ for(const e of items){
+  if(!exportAllowed(c.var.staff,e.kind))continue
+  if(e.kind==='check'||e.kind==='gps'){const report=await row(c.var.db,e.id,'check');if(!siteAccess(c.var.staff,report.data.site))continue}
+  visible.push(e)
+ }
+ return c.json(visible)
+})
+app.post('/api/staff/retention/hold',async c=>{
+ const s=c.var.staff;need(s,'retention')
+ const b=z.object({id:z.string().regex(/^[a-f0-9-]{1,40}$/i),kind:expiryKind,hold:z.boolean()}).parse(await c.req.json())
+ if(!exportAllowed(s,b.kind))throw new Fault('Permission required',403)
+ await c.var.db.transaction(async tx=>{
+  if(b.kind==='check'||b.kind==='gps'){const report=await row(tx,b.id,'check');if(!siteAccess(s,report.data.site))throw new Fault('Site access required',403)}
+  if(b.kind==='movement')await tx.execute(sql`update inventory.movements set hold=${b.hold} where id=${uuid.parse(b.id)}`)
+  else if(b.kind==='audit')await tx.execute(sql`update inventory.audit set hold=${b.hold} where id::text=${b.id}`)
+  else await tx.execute(sql`update inventory.records set hold=${b.hold} where id=${uuid.parse(b.id)} and kind=${b.kind==='gps'?'check':b.kind}`)
+  await audit(tx,s,b.hold?'retention.hold':'retention.release',b.kind==='audit'?null:b.id)
+ })
+ return c.json({ok:true})
+})
+app.post('/api/staff/export',async c=>{
+ const s=c.var.staff;need(s,'export')
+ const b=z.object({kind:expiryKind,expiryOnly:z.boolean(),id:uuid.optional(),includeGps:z.boolean()}).parse(await c.req.json())
+ if(!exportAllowed(s,b.kind))throw new Fault('Permission required',403)
+ if(b.expiryOnly)need(s,'retention')
+ if(b.includeGps)need(s,'gps')
+ type ExportRow={id:string;kind:string;created_at:string;data:Record<string,any>}
+ const filter=b.expiryOnly?sql` and exists(select from inventory.expiry e where e.id=r.id::text and e.kind=${b.kind} and e.expires<=now()+interval '30 days')`:sql``
+ let data:ExportRow[]
+ if(b.kind==='movement')data=await c.var.db.execute<ExportRow>(sql`select r.id,'movement' kind,created_at,to_jsonb(r)-'hold' data from inventory.movements r where true ${filter} order by created_at desc limit 10000`)
+ else if(b.kind==='audit')data=await c.var.db.execute<ExportRow>(sql`select r.id::text,'audit' kind,created_at,to_jsonb(r)-'hold' data from inventory.audit r where true ${filter} order by created_at desc limit 10000`)
+ else data=await c.var.db.execute<ExportRow>(sql`select id,kind,created_at,data from inventory.records r where r.kind=${b.kind==='gps'?'check':b.kind} ${b.id?sql`and r.id=${b.id}`:sql``} ${filter} order by created_at desc limit 10000`)
+ if(b.kind==='check'||b.kind==='gps')data=data.filter(r=>siteAccess(s,r.data.site)).flatMap(r=>{
+  const {gps,...report}=r.data
+  if(b.kind==='gps')return gps?[{...r,kind:'gps',data:{site:report.site,checked:report.checked,gps}}]:[]
+  return [{...r,data:b.includeGps?{...report,gps}:report}]
+ })
+ await audit(c.var.db,s,'export.'+b.kind,b.id??null)
+ return c.json({filename:'guardium-'+b.kind+'.csv',csv:toCsv(data),records:b.id?data:undefined})
+})
+app.post('/api/staff/import/employees',async c=>{
+ const s=c.var.staff;need(s,'import','admin')
+ const b=z.object({batch:z.string().regex(/^[a-f0-9]{64}$/),entries:z.array(z.object({row:z.number().int().positive(),name:short,phone:blank,section:short})).min(1).max(250)}).parse(await c.req.json())
+ const count=await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(522)`)
+  let count=0
+  for(const e of b.entries){
+   const claimed=await tx.execute(sql`insert into inventory.import_rows(batch,row_number) values(${b.batch},${e.row}) on conflict do nothing returning row_number`)
+   if(!claimed.length)continue
+   const existing=await tx.execute(sql`select id from inventory.records where kind='employee' and (lower(data->>'name')=lower(${e.name}) or (${e.phone}<>'' and regexp_replace(data->>'phone','[^0-9]','','g')=regexp_replace(${e.phone},'[^0-9]','','g'))) limit 1`)
+   if(existing.length)throw new Fault('Resolve possible employee duplicate on row '+e.row,409)
+   const id=await add(tx,'employee',{name:e.name,phone:e.phone,number:'',group:e.section,ended:null})
+   await tx.execute(sql`update inventory.import_rows set employee=${id} where batch=${b.batch} and row_number=${e.row}`)
+   count++
+  }
+  await audit(tx,s,'import.employees')
+  return count
+ })
+ return c.json({count})
+})
+async function expire(env:Env){
+ if(env.RETENTION_ENABLED!=='true')return
+ const databaseUrl=env.HYPERDRIVE?.connectionString||env.DATABASE_URL
+ if(!databaseUrl)throw new Error('Retention requires a database connection')
+ const client=postgres(databaseUrl,{prepare:false,max:1,fetch_types:false})
+ try{
+  await drizzle(client).transaction(async tx=>{
+   await tx.execute(sql`update inventory.records r set data=data-'gps',gps_purged_at=now() from inventory.expiry e where e.kind='gps' and e.expires<=now() and not e.hold and r.id::text=e.id`)
+   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind in ('check','request') and e.expires<=now() and not e.hold and r.id::text=e.id`)
+   await tx.execute(sql`delete from inventory.movements r using inventory.expiry e where e.kind='movement' and e.expires<=now() and not e.hold and r.id::text=e.id`)
+   await tx.execute(sql`delete from inventory.audit r using inventory.expiry e where e.kind='audit' and e.expires<=now() and not e.hold and r.id::text=e.id`)
+   await tx.execute(sql`delete from inventory.movements m using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and m.employee::text=e.id and not exists(select from inventory.movements held where held.employee=m.employee and held.hold)`)
+   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and r.id::text=e.id and not exists(select from inventory.movements m where m.employee=r.id)`)
+  })
+ }finally{await client.end({timeout:1})}
+}
+
+app.onError((e,c)=>{
+ if(e instanceof Fault)return c.json({error:e.message},e.status)
+ if(e instanceof z.ZodError)return c.json({error:e.issues.map(x=>x.path.join('.')+': '+x.message).join('; ')},400)
+ if((e as {code?:string}).code==='23505')return c.json({error:'Record already exists'},409)
+ const causes=[]
+ let error:unknown=e
+ for(let depth=0;depth<3&&error instanceof Error;depth++){
+  const details=error as Error & {code?:unknown;cause?:unknown}
+  const safe=(value:unknown)=>typeof value==='string'&&/^[A-Za-z0-9_]{1,55}$/.test(value)?value:undefined
+  causes.push({name:safe(error.name),code:safe(details.code)})
+  error=details.cause
+ }
+ console.error(JSON.stringify({event:'inventory_api_failure',route:c.req.routePath,causes}))
+ return c.json({error:'Operation could not be completed'},500)
+})
+app.notFound(c=>c.json({error:'Endpoint not found'},404))
+export default {fetch:app.fetch,scheduled:(_event:unknown,env:Env,context:{waitUntil(promise:Promise<unknown>):void})=>context.waitUntil(expire(env))}
