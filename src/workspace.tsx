@@ -1,120 +1,208 @@
-import {useEffect,useState,type FormEvent} from 'react'
-import type {RecordRow,Send,Staff,Stock} from './api'
-import {Button,Card,Field,Input} from './ui'
+import {useEffect,useMemo,useState,type FormEvent} from 'react'
+import type {RecordRow,Send,Staff} from './api'
+import {Button,Card,Field,Input,buttonClass} from './ui'
 import {draftTerms,movementKinds,permissionNames} from './domain'
-import {NotificationSettings} from './notifications'
 import {SiteChecks} from './site-checks'
 import {Extras} from './extras'
-export type WorkflowProps={staff:Staff;api:Send;rows:RecordRow[];save:(task:()=>Promise<unknown>)=>Promise<boolean>}
-const nav=['Overview','Catalogue','Movements','Requests','People','Sites','Purchasing','Import and reports','Settings'] as const
-type Page=typeof nav[number]
-export const can=(staff:Staff,...permissions:string[])=>staff.superadmin||permissions.some(p=>staff.permissions.includes(p))
-export function Options({rows,label='Select'}:{rows:RecordRow[];label?:string}){return <><option value="">{label}</option>{rows.map(r=><option key={r.id} value={r.id}>{r.data.name||r.data.tag||r.id}{r.data.sku?' · '+r.data.sku:''}</option>)}</>}
+import {can} from './app/nav'
+import {useRoute} from './app/router'
+import {Shell} from './app/shell'
+import {WorkspaceProvider,useWorkspace} from './app/workspace-data'
+import {Overview} from './screens/overview'
+import {Catalogue} from './screens/catalogue'
+import {Requests} from './screens/requests'
+import {People} from './screens/people'
+import {Settings} from './screens/settings'
+import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/kit'
+import {StatusBadge} from './components/ui/badge'
+import {Icon} from './components/icons'
+import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
+import {labelText,printLabel} from './lib/labels'
+import {sections} from './app/nav'
+
+export {can}
+export type WorkflowProps={staff:Staff;api:Send;rows:RecordRow[];save:(task:()=>Promise<unknown>,success?:string)=>Promise<boolean>}
+export function Options({rows,label='Select'}:{rows:RecordRow[];label?:string}){return <><option value="">{label}</option>{rows.map(r=><option key={r.id} value={r.id}>{r.data.name||r.data.tag||r.id}{r.data.size&&r.data.size!=='One size'?' · '+r.data.size:''}{r.data.sku?' · '+r.data.sku:''}</option>)}</>}
 export const group=(rows:RecordRow[],kind:string)=>rows.filter(r=>r.kind===kind)
-const names:Record<string,string>={receive:'Receive stock',issue:'Issue to employee',return:'Return for inspection',clear:'Clear inspection',discard:'Discard from inspection',consume:'Consume',increase:'Count increase',decrease:'Count decrease',transfer:'Transfer',lost:'Lost',damaged:'Damaged without return'}
-export function Workspace({staff,api}:{staff:Staff;api:Send}){
- const [tab,setTab]=useState<Page>('Overview'),[rows,setRows]=useState<RecordRow[]>([]),[stock,setStock]=useState<Stock[]>([]),[history,setHistory]=useState<any[]>([]),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
- const stockAccess=can(staff,'inventory','issue','purchasing','sites')
- async function refresh(){
-  const [records,balances,entries]=await Promise.all([api<RecordRow[]>('records'),stockAccess?api<Stock[]>('stock'):Promise.resolve([]),can(staff,'inventory','issue')?api<any[]>('movements'):Promise.resolve([])])
-  setRows(records);setStock(balances);setHistory(entries)
- }
- useEffect(()=>{const load=()=>{if(navigator.onLine)void refresh().catch(e=>setError(e.message))};load();window.addEventListener('online',load);return()=>window.removeEventListener('online',load)},[staff.id])
- async function save(task:()=>Promise<unknown>){
-  setBusy(true);setError('');setMessage('')
-  try{await task();setMessage('Saved.');try{await refresh()}catch{setError('Saved. Refresh this page to load the updated records.')}return true}
-  catch(e){setError((e as Error).message);return false}finally{setBusy(false)}
- }
- const props={staff,api,rows,save}
- const pages=nav.filter(p=>p==='Overview'||(p==='Catalogue'&&stockAccess)||(p==='Movements'&&can(staff,'inventory','issue','purchasing'))||(p==='Requests'&&can(staff,'approve','issue'))||(p==='People'&&can(staff,'people','issue','approve'))||(p==='Sites'&&can(staff,'sites','check'))||(p==='Purchasing'&&can(staff,'purchasing'))||(p==='Import and reports'&&can(staff,'import','export','retention'))||(p==='Settings'&&can(staff,'admin')))
- const items=group(rows,'item'),pending=group(rows,'request').filter(r=>r.data.status==='pending'),approved=group(rows,'request').filter(r=>['approved','partial'].includes(r.data.status))
- const low=stockAccess?items.filter(r=>r.data.threshold>0&&stock.filter(s=>s.item===r.id&&group(rows,'location').some(l=>l.id===s.location)).reduce((sum,s)=>sum+s.available,0)<=r.data.threshold):[]
- const label=(id:string)=>rows.find(r=>r.id===id)?.data.name||id
- return <><h1>Inventory workspace</h1><a href="/request">Employee uniform request form</a><nav aria-label="Inventory sections">{pages.map(p=><Button key={p} aria-current={tab===p?'page':undefined} className={tab===p?'':'secondary'} onClick={()=>setTab(p)}>{p}</Button>)}</nav>
- <div aria-live="polite">{error&&<p className="error">{error}</p>}{message&&<p className="note">{message}</p>}</div><div aria-busy={busy}>
- {tab==='Overview'&&<><NotificationSettings api={api}/><div className="stats">{can(staff,'approve','issue')&&<><Card><p>Pending requests</p><p className="stat">{pending.length}</p></Card><Card><p>Awaiting issue</p><p className="stat">{approved.length}</p></Card></>}{stockAccess&&<><Card><p>Low-stock SKUs</p><p className="stat">{low.length}</p></Card><Card><p>Items awaiting inspection</p><p className="stat">{stock.reduce((n,s)=>n+s.inspection,0)}</p></Card></>}</div>
- {low.length>0&&<Card><h2>Low stock</h2>{low.map(i=><p key={i.id}>{i.data.name} · {i.data.size} · {i.data.sku}</p>)}</Card>}
- {group(rows,'check').some(r=>r.data.lines.some((l:any)=>l.status!=='present'))&&<Card><h2>Site check exceptions</h2>{group(rows,'check').filter(r=>r.data.lines.some((l:any)=>l.status!=='present')).slice(0,8).map(r=><p key={r.id}>{label(r.data.site)} · {new Date(r.data.checked).toLocaleString('en-CA',{timeZone:'America/Edmonton'})}</p>)}</Card>}</>}
- {tab==='Catalogue'&&<Catalogue {...props} stock={stock}/>}
- {tab==='Movements'&&<><Movement {...props}/><Card><h2>Movement history</h2>{history.map(h=><p key={h.id} className="row">{names[h.kind]} · {label(h.item)} × {h.quantity} · {label(h.location)}{h.destination?' → '+label(h.destination):''}{h.employee?' · '+label(h.employee):''} · {h.details.reason}</p>)}</Card></>}
- {tab==='People'&&<><Editor {...props} kind="employee" editable={can(staff,'people')}/><Card><h2>Employee issue history</h2>{history.filter(h=>h.employee).map(h=><p key={h.id} className="row">{label(h.employee)} · {names[h.kind]} · {label(h.item)} × {h.quantity} · {new Date(h.created_at).toLocaleString('en-CA',{timeZone:'America/Edmonton'})}</p>)}</Card></>}
- {tab==='Requests'&&<Card><h2>Uniform requests</h2>{group(rows,'request').map(r=><div className="row" key={r.id}><h3>{r.data.name} · {r.data.status}</h3><p>{r.data.phone} · Signed {r.data.signature}</p>{r.data.lines.map((l:any)=><p key={l.item}>{label(l.item)} · {r.data.issued?.[l.item]||0} of {l.quantity} issued</p>)}{r.data.status==='pending'&&can(staff,'approve')&&<form onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);void save(()=>api('requests/'+r.id,{status:'approved',employee:data.get('employee')}))}}><Field label="Verified employee"><select name="employee" required><Options rows={group(rows,'employee')}/></select></Field><Button>Approve</Button><Button type="button" className="secondary" onClick={()=>void save(()=>api('requests/'+r.id,{status:'declined'}))}>Decline</Button></form>}</div>)}</Card>}
- {tab==='Sites'&&<>{can(staff,'sites')&&<Editor {...props} kind="site"/>}<SiteChecks {...props}/></>}
- {tab==='Purchasing'&&<><Editor {...props} kind="supplier"/><Orders {...props}/></>}
- {tab==='Import and reports'&&<Extras {...props}/>}
- {tab==='Settings'&&<Accounts {...props}/>}</div></>
+export const movementNames:Record<string,string>={receive:'Receive stock',issue:'Issue to employee',return:'Return for inspection',clear:'Clear inspection',discard:'Discard from inspection',consume:'Consume',increase:'Count increase',decrease:'Count decrease',transfer:'Transfer',lost:'Lost',damaged:'Damaged without return'}
+
+export function Workspace({staff,api,email,onSignOut}:{staff:Staff;api:Send;email?:string;onSignOut:()=>void}){
+ return <WorkspaceProvider staff={staff} api={api} email={email}><Routed onSignOut={onSignOut}/></WorkspaceProvider>
 }
+function Routed({onSignOut}:{onSignOut:()=>void}){
+ const {staff,rows,status,lastLoaded,refresh}=useWorkspace(),route=useRoute()
+ const section=sections.find(s=>s.id===route.section&&s.visible(staff))||sections[0]
+ const pending=rows.filter(r=>r.kind==='request'&&r.data.status==='pending').length
+ useEffect(()=>{document.title=section.label+' · Guardium Inventory'},[section.label])
+ // Without any loaded data, empty lists would read as "nothing to do". Sites and Settings still work (checks save on this device).
+ const blocked=(status==='error'||(status==='offline'&&!lastLoaded))&&!['sites','settings'].includes(section.id)
+ if(blocked)return <Shell active={section.id} title={section.label} counts={{}} onSignOut={onSignOut}>
+  <PageHeader title={section.label}/>
+  {status==='error'?<Alert tone="error" live title="Couldn’t load inventory data." action={<button type="button" className={buttonClass('outline','sm')} onClick={()=>void refresh()}><Icon name="refresh"/>Retry</button>}>Check your connection and try again. Nothing shown here is up to date until it loads.</Alert>
+  :<Alert tone="offline" live title="You’re offline and this device has no inventory data yet.">{can(staff,'check','sites')?<>Site checks still work offline. <a className="font-bold underline underline-offset-4" href="#/sites">Open Sites</a></>:'Reconnect to load requests, stock and people.'}</Alert>}
+ </Shell>
+ return <Shell active={section.id} title={section.label} counts={{requests:pending}} onSignOut={onSignOut}>
+  {section.id==='overview'&&<Overview/>}
+  {section.id==='catalogue'&&<Catalogue params={route.params}/>}
+  {section.id==='requests'&&<Requests params={route.params}/>}
+  {section.id==='people'&&<People params={route.params}/>}
+  {section.id==='movements'&&<Movements/>}
+  {section.id==='sites'&&<Sites/>}
+  {section.id==='purchasing'&&<Purchasing/>}
+  {section.id==='reports'&&<Reports/>}
+  {section.id==='settings'&&<Settings/>}
+ </Shell>
+}
+function useProps():WorkflowProps{const {staff,api,rows,save}=useWorkspace();return {staff,api,rows,save}}
+
+function Movements(){
+ const props=useProps(),{movements,movementAccess,rows,status}=useWorkspace()
+ const label=(id:string|null)=>id?rows.find(r=>r.id===id)?.data.name||rows.find(r=>r.id===id)?.data.tag||'Unavailable record':''
+ return <>
+  <PageHeader title="Movements" description="Receive, issue, return, count and transfer stock. Every movement is recorded in the ledger."/>
+  <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+   <Movement {...props}/>
+   {movementAccess&&<Panel title="Movement history" count={movements.length} id="history-h">
+    {status==='loading'?<SkeletonRows/>:movements.length===0?<EmptyState icon="swap" title="No movements yet">Posted movements appear here, newest first.</EmptyState>:
+    <ul className="divide-y divide-line">{movements.slice(0,100).map((h:MovementRow)=><li key={h.id} className="px-4 py-2.5 text-[14px]">
+     <div className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-semibold">{movementNames[h.kind]} · {label(h.item)} <span className="num">× {h.quantity}</span></span><span className="text-[12.5px] text-muted">{formatDateTime(h.created_at)}</span></div>
+     <p className="text-[13px] text-muted">{label(h.location)}{h.destination?' → '+label(h.destination):''}{h.employee?' · '+label(h.employee):''}{h.details?.reason?' · '+h.details.reason:''}</p>
+    </li>)}</ul>}
+   </Panel>}
+  </div>
+ </>
+}
+function Sites(){
+ const props=useProps()
+ return <><PageHeader title="Sites" description="Site checklists, checks saved offline on this device, and check history."/>{can(props.staff,'sites')&&<Editor {...props} kind="site"/>}<SiteChecks {...props}/></>
+}
+function Purchasing(){
+ const props=useProps()
+ return <><PageHeader title="Purchasing" description="Suppliers and purchase orders. Receiving an order posts stock; orders alone leave stock unchanged."/><div className="grid gap-5 xl:grid-cols-2"><div><Orders {...props}/></div><div><Editor {...props} kind="supplier"/></div></div></>
+}
+function Reports(){
+ const props=useProps()
+ return <><PageHeader title="Import and reports" description="Excel employee import, CSV exports and records nearing their retention date."/><Extras {...props}/></>
+}
+
 type Kind='item'|'location'|'manufacturer'|'reason'|'employee'|'site'|'supplier'|'asset'
-const fields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
-const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag'}
-function Editor({kind,rows,api,save,editable=true,filter=''}:WorkflowProps&{kind:Kind;editable?:boolean;filter?:string}){
- const [editing,setEditing]=useState<RecordRow|null>(null)
+export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
+const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',email:'Email',notes:'Notes',group:'Group'}
+const titles:Record<Kind,string>={item:'Catalogue',location:'Stock locations',manufacturer:'Manufacturers',reason:'Return reasons',employee:'Employees',site:'Sites and checklists',supplier:'Suppliers',asset:'Serialized assets'}
+
+/** Add/edit form for one record type. Posts the same payload as before to records/<kind>. */
+export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:WorkflowProps&{kind:Kind;editing?:RecordRow|null;onDone?:()=>void;submitLabel?:string}){
  const data=editing?.data||{}
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();const form=e.currentTarget,values=new FormData(form),next:Record<string,unknown>={}
-  for(const k of fields[kind]){
+  for(const k of editorFields[kind]){
    const v=String(values.get(k)||'').trim()
    next[k]=k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
   }
-  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}))){form.reset();setEditing(null)}
+  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.')){form.reset();onDone?.()}
  }
- return <Card><h2>{({item:'Catalogue',location:'Stock locations',manufacturer:'Manufacturers',reason:'Return reasons',employee:'Employees',site:'Sites and checklists',supplier:'Suppliers',asset:'Serialized assets'})[kind]}</h2>
- {editable&&<details open={editing?true:undefined}><summary>{editing?'Edit record':'Add record'}</summary><form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{fields[kind].map(k=><Field key={k} label={captions[k]||k[0].toUpperCase()+k.slice(1)}>
- {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item')}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'?'date':k==='threshold'?'number':['requestable','serialized'].includes(k)?'checkbox':'text'} min={k==='threshold'?0:undefined} defaultChecked={['requestable','serialized'].includes(k)&&data[k]===true} defaultValue={['requestable','serialized'].includes(k)?undefined:data[k]??(k==='threshold'?0:'')}/>}
- </Field>)}</div><Button>Save {kind}</Button>{editing&&<Button type="button" className="secondary" onClick={()=>setEditing(null)}>Cancel edit</Button>}</form></details>}
- {group(rows,kind).filter(r=>!filter||[r.data.name,r.data.sku,r.data.tag,r.data.size].some(v=>String(v||'').toLowerCase().includes(filter.toLowerCase()))).map(r=><div className="row" key={r.id}><strong>{r.data.name||r.data.tag}</strong> {r.data.sku} {r.data.size} {r.data.status}{editable&&kind!=='asset'&&<Button className="secondary" onClick={()=>setEditing(r)}>Edit</Button>}</div>)}</Card>
+ return <form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{editorFields[kind].map(k=>{
+  const check=['requestable','serialized'].includes(k)
+  if(check)return <label key={k} className="my-2 flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name={k} defaultChecked={data[k]===true}/>{captions[k]}</label>
+  return <Field key={k} label={captions[k]||k}>
+   {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item').filter(i=>i.data.serialized)}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'?'date':k==='threshold'?'number':k==='email'?'email':k==='phone'?'tel':'text'} min={k==='threshold'?0:undefined} defaultValue={data[k]??(k==='threshold'?0:'')}/>}
+  </Field>})}</div>
+  <div className="mt-3 flex flex-wrap gap-2"><button className={buttonClass('primary')}>{submitLabel||(editing?'Save changes':'Add '+(kind==='item'?'item':kind))}</button>{onDone&&<button type="button" className={buttonClass('outline')} onClick={onDone}>Cancel</button>}</div>
+ </form>
 }
-function Catalogue(props:WorkflowProps&{stock:Stock[]}){
- const [filter,setFilter]=useState(''),[tag,setTag]=useState(''),[label,setLabel]=useState(''),[scanError,setScanError]=useState('')
- async function printLabel(id:string,name:string){
-  setScanError('')
-  try{const qr=await import('qrcode'),{jsPDF}=await import('jspdf');const pdf=new jsPDF({unit:'mm',format:[75,46],orientation:'landscape'});pdf.addImage(await qr.toDataURL(id),'PNG',5,4,34,34);pdf.setFontSize(10);pdf.text(pdf.splitTextToSize(name,31),40,12);pdf.save('inventory-label.pdf')}catch(e){setScanError((e as Error).message)}
- }
- async function readPhoto(file:File){
-  try{const {default:jsQR}=await import('jsqr');const image=await createImageBitmap(file);const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const context=canvas.getContext('2d')!;context.drawImage(image,0,0);image.close();const data=context.getImageData(0,0,canvas.width,canvas.height);const result=jsQR(data.data,data.width,data.height);if(!result)throw new Error('No QR label found. Try entering the code manually.');setFilter(result.data);setTag(result.data);setScanError('')}catch(e){setScanError((e as Error).message)}
- }
- const matches=props.rows.filter(r=>['item','location','asset'].includes(r.kind)&&(!filter||[r.data.name,r.data.sku,r.data.tag,r.id].some(v=>String(v||'').toLowerCase().includes(filter.toLowerCase()))))
- return <><Card><h2>Find stock and print labels</h2><Field label="Search SKU, name, asset tag or label ID"><Input value={filter} onChange={e=>setFilter(e.target.value)}/></Field><Field label="Scan a QR label from a photo"><Input type="file" accept="image/*" capture="environment" onChange={e=>{const f=e.target.files?.[0];if(f)void readPhoto(f)}}/></Field>{scanError&&<p className="error">{scanError}</p>}
- <div className="table"><table><thead><tr><th>Record</th><th>Code</th><th>Available / Inspection</th><th>Label</th></tr></thead><tbody>{matches.map(r=>{const balances=props.stock.filter(s=>s.item===r.id||s.location===r.id);return <tr key={r.id}><td>{r.data.name||r.data.tag} {r.data.size}</td><td>{r.data.sku||r.data.tag||r.id}</td><td>{balances.reduce((n,s)=>n+s.available,0)} / {balances.reduce((n,s)=>n+s.inspection,0)}</td><td><Button className="secondary" onClick={()=>void printLabel(r.id,[r.data.name||r.data.tag,r.data.sku,r.data.size].filter(Boolean).join(' · '))}>PDF label</Button></td></tr>})}</tbody></table></div></Card>
- {can(props.staff,'inventory')&&(['item','location','manufacturer','reason','asset'] as const).map(k=><Editor key={k} {...props} kind={k} filter={k==='item'&&filter!==tag?filter:''}/>)}</>
+/** Record list with an inline add/edit form, used for secondary record types. */
+export function Editor(props:WorkflowProps&{kind:Kind;editable?:boolean;filter?:string}){
+ const {kind,rows,editable=true,filter=''}=props
+ const [editing,setEditing]=useState<RecordRow|null>(null),[adding,setAdding]=useState(false)
+ const {notify}=useWorkspace()
+ const list=group(rows,kind).filter(r=>!filter||[r.data.name,r.data.sku,r.data.tag,r.data.size].some(v=>String(v||'').toLowerCase().includes(filter.toLowerCase())))
+ const open=adding||!!editing
+ return <Panel title={titles[kind]} count={list.length} className="mb-5" actions={editable&&!open?<button type="button" className={buttonClass('outline','sm')} onClick={()=>setAdding(true)}><Icon name="plus"/>Add</button>:undefined}>
+  {editable&&open&&<div className="border-b border-line bg-paper/50 px-4 py-3"><p className="font-display text-[14px] font-bold">{editing?'Edit '+(editing.data.name||editing.data.tag):'Add '+titles[kind].toLowerCase().replace(/s$/,'')}</p><EditorForm {...props} editing={editing} onDone={()=>{setEditing(null);setAdding(false)}}/></div>}
+  {list.length===0?<EmptyState icon="file" title={'No '+titles[kind].toLowerCase()+' yet'}/>:<ul className="divide-y divide-line">{list.map(r=><li key={r.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[14px]">
+   <span className="min-w-0 flex-1"><span className="font-semibold">{r.data.name||r.data.tag}</span>{(r.data.sku||r.data.type||r.data.group||r.data.email)&&<span className="ml-2 font-mono text-[12px] text-muted">{r.data.sku||r.data.type||r.data.group||r.data.email}</span>}{kind==='site'&&<span className="ml-2 text-[12.5px] text-muted">{r.data.checklist?.length} checklist items</span>}</span>
+   {r.data.status&&<StatusBadge value={r.data.status}/>}
+   {(kind==='location'||kind==='asset')&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))} aria-label={'Print label for '+(r.data.name||r.data.tag)}><Icon name="printer"/>Label</button>}
+   {editable&&kind!=='asset'&&<button type="button" className={buttonClass('ghost','sm')} onClick={()=>{setAdding(false);setEditing(r)}} aria-label={'Edit '+(r.data.name||r.data.tag)}><Icon name="edit"/>Edit</button>}
+  </li>)}</ul>}
+ </Panel>
 }
-function Movement(props:WorkflowProps){
- const {rows,staff,api,save}=props,[kind,setKind]=useState(''),[requestId,setRequestId]=useState('')
+
+export function Movement(props:WorkflowProps&{preset?:{kind?:string;item?:string;location?:string;employee?:string}}){
+ const {rows,staff,api,save,preset}=props,[kind,setKind]=useState(preset?.kind||''),[requestId,setRequestId]=useState('')
  const locations=rows.filter(r=>r.kind==='location'||r.kind==='site'),terms=group(rows,'terms').find(r=>!r.closed_at),request=rows.find(r=>r.id===requestId)
  const employee=['issue','return','lost','damaged'].includes(kind)
+ const [operation,setOperation]=useState(()=>crypto.randomUUID())
  async function submit(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();const form=e.currentTarget,f=new FormData(form),payload:Record<string,unknown>={id:crypto.randomUUID(),kind,quantity:Number(f.get('quantity')),terms:kind==='issue'?terms?.id:undefined,accepted:f.has('accepted')}
+  e.preventDefault();const form=e.currentTarget,f=new FormData(form),payload:Record<string,unknown>={id:operation,kind,quantity:Number(f.get('quantity')),terms:kind==='issue'?terms?.id:undefined,accepted:f.has('accepted')}
   for(const key of ['item','location','destination','employee','request','order','asset','reason','condition','signature'])if(f.get(key))payload[key]=f.get(key)
   if(request)payload.employee=request.data.employee
-  if(await save(()=>api('movements',payload))){form.reset();setKind('');setRequestId('')}
+  if(await save(()=>api('movements',payload),movementNames[kind]+' posted.')){form.reset();setKind('');setRequestId('');setOperation(crypto.randomUUID())}
  }
- return <Card><h2>Record stock movement</h2><form onSubmit={submit}><div className="grid2"><Field label="Movement"><select value={kind} required onChange={e=>{setKind(e.target.value);setRequestId('')}}><option value="">Select</option>{movementKinds.filter(k=>employeeKinds(k)?can(staff,'issue'):k==='receive'?can(staff,'inventory','purchasing'):can(staff,'inventory')).map(k=><option value={k} key={k}>{names[k]}</option>)}</select></Field>
- {kind==='issue'&&<Field label="Approved request (optional)"><select name="request" value={requestId} onChange={e=>setRequestId(e.target.value)}><option value="">Direct issue</option>{group(rows,'request').filter(r=>['approved','partial'].includes(r.data.status)).map(r=><option key={r.id} value={r.id}>{r.data.name}</option>)}</select></Field>}
- <Field label="SKU"><select name="item" required><Options rows={group(rows,'item').filter(i=>!request||request.data.lines.some((l:any)=>l.item===i.id))}/></select></Field><Field label="Location"><select name="location" required><Options rows={locations}/></select></Field>
+ return <Card className="mb-0"><h2>Record a movement</h2><form onSubmit={submit}><div className="grid2"><Field label="Movement"><select value={kind} required onChange={e=>{setKind(e.target.value);setRequestId('')}}><option value="">Select</option>{movementKinds.filter(k=>employeeKinds(k)?can(staff,'issue'):k==='receive'?can(staff,'inventory','purchasing'):can(staff,'inventory')).map(k=><option value={k} key={k}>{movementNames[k]}</option>)}</select></Field>
+ {kind==='issue'&&<Field label="Approved request (optional)"><select name="request" value={requestId} onChange={e=>setRequestId(e.target.value)}><option value="">Direct issue</option>{group(rows,'request').filter(r=>['approved','partial'].includes(r.data.status)).map(r=><option key={r.id} value={r.id}>{r.data.name} · {shortId('R',r.id)}</option>)}</select></Field>}
+ <Field label="SKU"><select name="item" required defaultValue={preset?.item}><Options rows={group(rows,'item').filter(i=>!request||request.data.lines.some((l:any)=>l.item===i.id))}/></select></Field><Field label="Location"><select name="location" required defaultValue={preset?.location}><Options rows={locations}/></select></Field>
  {kind==='transfer'&&<Field label="Destination"><select name="destination" required><Options rows={locations}/></select></Field>}
  {kind==='transfer'&&can(staff,'issue','people')&&<Field label="Guard assignment (optional)"><select name="employee"><Options rows={group(rows,'employee')} label="Shared site stock"/></select></Field>}
- {employee&&!request&&<Field label="Employee"><select name="employee" required><Options rows={group(rows,'employee')}/></select></Field>}
- {kind==='receive'&&can(staff,'purchasing')&&<Field label="Purchase order"><select name="order" required={!can(staff,'inventory')}><option value="">No purchase order</option>{group(rows,'order').filter(r=>!r.closed_at).map(r=><option key={r.id} value={r.id}>{r.id.slice(0,8).toUpperCase()}</option>)}</select></Field>}
+ {employee&&!request&&<Field label="Employee"><select name="employee" required defaultValue={preset?.employee}><Options rows={group(rows,'employee')}/></select></Field>}
+ {kind==='receive'&&can(staff,'purchasing')&&<Field label="Purchase order"><select name="order" required={!can(staff,'inventory')}><option value="">No purchase order</option>{group(rows,'order').filter(r=>!r.closed_at).map(r=><option key={r.id} value={r.id}>{shortId('PO',r.id)}</option>)}</select></Field>}
  <Field label="Asset tag (optional)"><select name="asset"><Options rows={group(rows,'asset')} label="Quantity stock"/></select></Field>
  <Field label="Quantity"><Input name="quantity" type="number" required min={1} defaultValue={1}/></Field><Field label="Reason"><Input name="reason" list="movement-reasons" required/><datalist id="movement-reasons">{group(rows,'reason').map(r=><option key={r.id} value={r.data.name}/>)}</datalist></Field>
  {['return','lost','damaged'].includes(kind)&&<Field label="Condition"><Input name="condition" required/></Field>}</div>
- {kind==='issue'&&(terms?<><p>{terms.data.body}</p><label><input type="checkbox" name="accepted" required/>I have reviewed the item list and agree to these terms.</label><Field label="Employee’s typed name"><Input name="signature" required/></Field></>:<p className="error">Publish approved terms before issuing stock.</p>)}
- <Button disabled={!kind||(kind==='issue'&&!terms)}>Post movement</Button></form></Card>
+ {kind==='issue'&&(terms?<div className="mt-2 rounded-lg bg-paper p-3 text-[13.5px]"><p className="leading-relaxed">{terms.data.body}</p><label className="mt-2 flex items-start gap-2 font-semibold"><input type="checkbox" name="accepted" required className="mt-0.5"/>I have reviewed the item list and agree to these terms.</label><Field label="Employee’s typed name"><Input name="signature" required/></Field></div>:<Alert tone="warning" className="mt-2">Publish approved terms in Settings before issuing stock.</Alert>)}
+ <div className="mt-3"><button className={buttonClass('primary')} disabled={!kind||(kind==='issue'&&!terms)}>Post movement</button></div></form></Card>
 }
 function employeeKinds(k:string){return ['issue','return','lost','damaged'].includes(k)}
-function Orders({rows,api,save}:WorkflowProps){
- const [lines,setLines]=useState(1),items=group(rows,'item')
- return <Card><h2>Purchase orders</h2><form onSubmit={e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);void save(()=>api('records/order',{data:{supplier:f.get('supplier'),lines:Array.from({length:lines},(_,i)=>({item:f.get('item-'+i),quantity:Number(f.get('qty-'+i))}))}})).then(ok=>{if(ok){form.reset();setLines(1)}})}}><Field label="Supplier"><select name="supplier" required><Options rows={group(rows,'supplier')}/></select></Field>
- {Array.from({length:lines},(_,i)=><div className="grid2" key={i}><Field label="SKU"><select name={'item-'+i} required><Options rows={items}/></select></Field><Field label="Quantity"><Input name={'qty-'+i} type="number" min={1} required defaultValue={1}/></Field></div>)}
- <Button type="button" className="secondary" onClick={()=>setLines(n=>Math.min(n+1,50))}>Add line</Button><Button>Create order</Button></form>
- {group(rows,'order').map(r=><div className="row" key={r.id}><h3>PO {r.id.slice(0,8).toUpperCase()} · {r.data.status||'open'}</h3>{r.data.lines.map((l:any,i:number)=><p key={i}>{items.find(x=>x.id===l.item)?.data.name||l.item} · {r.data.received?.[l.item]||0}/{l.quantity} received</p>)}<Button className="secondary" onClick={()=>void import('jspdf').then(({jsPDF})=>{const pdf=new jsPDF();pdf.text('Guardium Security · Purchase order '+r.id.slice(0,8).toUpperCase(),15,20);pdf.text('Supplier: '+(rows.find(x=>x.id===r.data.supplier)?.data.name||''),15,30);let y=44;for(const l of r.data.lines){if(y>270){pdf.addPage();y=20}pdf.text((items.find(x=>x.id===l.item)?.data.name||l.item)+' × '+l.quantity,15,y);y+=8}pdf.save('purchase-order.pdf')})}>Download PDF</Button>{!r.closed_at&&<Button className="secondary" onClick={()=>void save(()=>api('orders/'+r.id+'/cancel',{}))}>Cancel remainder</Button>}</div>)}</Card>
+
+export function Orders({rows,api,save}:WorkflowProps){
+ const [lines,setLines]=useState(1),items=group(rows,'item'),orders=group(rows,'order')
+ return <><Card><h2>New purchase order</h2><form onSubmit={e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);void save(()=>api('records/order',{data:{supplier:f.get('supplier'),lines:Array.from({length:lines},(_,i)=>({item:f.get('item-'+i),quantity:Number(f.get('qty-'+i))}))}}),'Purchase order created.').then(ok=>{if(ok){form.reset();setLines(1)}})}}><Field label="Supplier"><select name="supplier" required><Options rows={group(rows,'supplier')}/></select></Field>
+ {Array.from({length:lines},(_,i)=><div className="grid grid-cols-[1fr_110px] gap-3" key={i}><Field label={'SKU, line '+(i+1)}><select name={'item-'+i} required><Options rows={items}/></select></Field><Field label="Quantity"><Input name={'qty-'+i} type="number" min={1} required defaultValue={1}/></Field></div>)}
+ <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline')} onClick={()=>setLines(n=>Math.min(n+1,50))}><Icon name="plus"/>Add line</button><button className={buttonClass('primary')}>Create order</button></div></form></Card>
+ <Panel title="Purchase orders" count={orders.length}>{orders.length===0?<EmptyState icon="truck" title="No purchase orders yet"/>:<ul className="divide-y divide-line">{orders.map(r=><li className="px-4 py-3" key={r.id}>
+  <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-display font-bold">{shortId('PO',r.id)} <span className="font-sans text-[13px] font-normal text-muted">· {rows.find(x=>x.id===r.data.supplier)?.data.name||'Supplier'}</span></p><StatusBadge value={r.data.status||'open'}/></div>
+  <ul className="mt-1 text-[13.5px] text-muted">{r.data.lines.map((l:any,i:number)=><li key={i}>{items.find(x=>x.id===l.item)?.data.name||l.item} {items.find(x=>x.id===l.item)?.data.size} · <span className="num">{r.data.received?.[l.item]||0}/{l.quantity}</span> received</li>)}</ul>
+  <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline','sm')} onClick={()=>void import('jspdf').then(({jsPDF})=>{const pdf=new jsPDF();pdf.text('Guardium Security · Purchase order '+r.id.slice(0,8).toUpperCase(),15,20);pdf.text('Supplier: '+(rows.find(x=>x.id===r.data.supplier)?.data.name||''),15,30);let y=44;for(const l of r.data.lines){if(y>270){pdf.addPage();y=20}pdf.text((items.find(x=>x.id===l.item)?.data.name||l.item)+' × '+l.quantity,15,y);y+=8}pdf.save('purchase-order.pdf')})}><Icon name="printer"/>Download PDF</button>{!r.closed_at&&<button type="button" className={buttonClass('destructive','sm')} onClick={()=>void save(()=>api('orders/'+r.id+'/cancel',{}),'Remaining quantities cancelled.')}>Cancel remainder</button>}</div>
+ </li>)}</ul>}</Panel></>
 }
-function Accounts({api,rows,save,staff}:WorkflowProps){
+
+export function Accounts({api,rows,save,staff}:WorkflowProps){
  const [accounts,setAccounts]=useState<any[]>([]),[id,setId]=useState(''),[err,setErr]=useState(''),[temporary,setTemporary]=useState<{password:string;expiresAt:string}|null>(null)
  const selected=accounts.find(r=>r.id===id)
  const load=()=>void api<any[]>('accounts').then(setAccounts).catch(e=>setErr(e.message))
  useEffect(()=>{if(staff.superadmin)load()},[staff.superadmin])
- return <>{staff.superadmin&&<Card><h2>Staff accounts and permissions</h2>{err&&<p className="error">{err}</p>}<Field label="Account"><select value={id} onChange={e=>{setTemporary(null);setId(e.target.value)}}><option value="">Create new staff account</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.email}{a.active?'':' (disabled)'}</option>)}</select></Field>
- <form key={id} onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword?:string;expiresAt?:string}>('accounts',{id:id||undefined,email:f.get('email'),active:f.has('active'),permissions:f.getAll('permissions'),sites:f.getAll('sites')});if(result.temporaryPassword&&result.expiresAt)setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})}).then(ok=>{if(ok)load()})}}><Field label="Work email"><Input type="email" required name="email" readOnly={!!id} defaultValue={selected?.email}/></Field><label><input type="checkbox" name="active" defaultChecked={selected?.active??true}/>Account active</label><div className="grid2"><fieldset><legend>Permissions</legend>{permissionNames.map(p=><label className="block" key={p}><input type="checkbox" name="permissions" value={p} defaultChecked={selected?.permissions.includes(p)}/>{p}</label>)}</fieldset><fieldset><legend>Assigned sites</legend>{group(rows,'site').map(r=><label className="block" key={r.id}><input type="checkbox" name="sites" value={r.id} defaultChecked={selected?.sites.includes(r.id)}/>{r.data.name}</label>)}</fieldset></div><Button>{id?'Save access':'Create account'}</Button></form>{temporary&&<aside className="note"><h3>Temporary password</h3><p><code>{temporary.password}</code></p><p>Share it privately with this staff member. Expires {new Date(temporary.expiresAt).toLocaleString('en-CA',{timeZone:'America/Edmonton'})} Alberta time.</p><Button className="secondary" onClick={()=>setTemporary(null)}>Hide password</Button></aside>}{selected?.active&&!selected?.superadmin&&<Button className="secondary" onClick={()=>{setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword:string;expiresAt:string}>('accounts/'+id+'/temporary-password',{});setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})})}}>Reissue temporary password</Button>}{selected?.active&&!selected?.superadmin&&<form key={'recover-'+id} onSubmit={e=>{e.preventDefault();void save(()=>api('accounts/'+id+'/recover-mfa',{identityVerified:true}))}}><label><input type="checkbox" required/>I verified this staff member’s identity outside the app.</label><Button className="secondary">Reset authenticators</Button></form>}</Card>}
- <Card><h2>Issue terms</h2><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save(()=>api('records/terms',{data:{body:f.get('body')}}))}}><Field label="Terms shown during issue"><textarea name="body" required minLength={20} rows={8} defaultValue={group(rows,'terms').find(r=>!r.closed_at)?.data.body||draftTerms}/></Field><label><input type="checkbox" required/>Guardium has approved this wording for staff use.</label><p><Button>Publish terms version</Button></p></form></Card></>
+ const sites=useMemo(()=>group(rows,'site'),[rows])
+ const row=(label:string,hint:string,control:React.ReactNode)=><div className="grid gap-3 border-b border-line px-5 py-4 last:border-b-0 md:grid-cols-[260px_1fr] md:gap-6"><div><p className="text-[14px] font-bold">{label}</p><p className="text-[13px] text-muted">{hint}</p></div><div className="min-w-0">{control}</div></div>
+ return <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+  <Panel title="Accounts" count={accounts.length}>
+   <div className="border-b border-line p-2"><button type="button" onClick={()=>{setTemporary(null);setId('')}} className={buttonClass(id?'outline':'primary','md','w-full')}><Icon name="plus"/>New staff account</button></div>
+   {err&&<Alert tone="error" className="m-2">{err}</Alert>}
+   <ul className="max-h-[420px] overflow-y-auto">{accounts.map(a=><li key={a.id}><button type="button" onClick={()=>{setTemporary(null);setId(a.id)}} aria-current={a.id===id?'true':undefined} className={'block min-h-12 w-full border-b border-line px-3 py-2 text-left text-[13.5px] last:border-0 '+(a.id===id?'bg-paper':'hover:bg-paper/60')}><span className="block truncate font-semibold">{a.email}</span><span className="text-[12px] text-muted">{a.superadmin?'Superadmin':a.active?'Active':'Disabled'}</span></button></li>)}</ul>
+  </Panel>
+  <section className="overflow-hidden rounded-xl border border-line bg-white" aria-label={id?'Edit staff access':'Create staff account'}>
+   <form key={id} onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword?:string;expiresAt?:string}>('accounts',{id:id||undefined,email:f.get('email'),active:f.has('active'),permissions:f.getAll('permissions'),sites:f.getAll('sites')});if(result.temporaryPassword&&result.expiresAt)setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})},id?'Access saved.':'Account created.').then(ok=>{if(ok)load()})}}>
+    {row('Work email','Sign-in email. It can’t be changed after creation.',<Field label={<span className="sr-only">Work email</span>} className="m-0"><Input type="email" required name="email" readOnly={!!id} defaultValue={selected?.email} className={id?'bg-paper':''}/></Field>)}
+    {row('Account active','Disabling signs the person out everywhere.',<label className="flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name="active" defaultChecked={selected?.active??true}/>Account active</label>)}
+    {row('Permissions','What this person can see and change.',<fieldset className="m-0 grid grid-cols-2 gap-x-4 gap-y-1 border-0 p-0 sm:grid-cols-3"><legend className="sr-only">Permissions</legend>{permissionNames.map(p=><label className="flex min-h-10 items-center gap-2 text-[14px]" key={p}><input type="checkbox" name="permissions" value={p} defaultChecked={selected?.permissions.includes(p)}/>{p}</label>)}</fieldset>)}
+    {row('Assigned sites','For supervisors without the sites permission.',sites.length?<fieldset className="m-0 flex flex-wrap gap-x-5 border-0 p-0"><legend className="sr-only">Assigned sites</legend>{sites.map(r=><label className="flex min-h-10 items-center gap-2 text-[14px]" key={r.id}><input type="checkbox" name="sites" value={r.id} defaultChecked={selected?.sites.includes(r.id)}/>{r.data.name}</label>)}</fieldset>:<p className="text-[13.5px] text-muted">No sites yet.</p>)}
+    <div className="flex justify-end border-b border-line px-5 py-3"><button className={buttonClass('primary')}>{id?'Save access':'Create account'}</button></div>
+   </form>
+   {temporary&&<div className="m-5 rounded-lg bg-paper p-4 ring-1 ring-line" role="status"><p className="font-display font-bold">Temporary password</p><p className="mt-1"><code className="font-mono text-[15px]">{temporary.password}</code></p><p className="mt-1 text-[13.5px] text-muted">Share it privately with this staff member. Expires {new Date(temporary.expiresAt).toLocaleString('en-CA',{timeZone:'America/Edmonton'})} Alberta time.</p><button type="button" className={buttonClass('outline','sm','mt-2')} onClick={()=>setTemporary(null)}>Hide password</button></div>}
+   {selected?.active&&!selected?.superadmin&&<div className="px-5 py-4"><p className="text-[14px] font-bold text-red-800">Account recovery</p>
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[13.5px]"><span className="text-muted">Reissue a temporary password (accounts still in setup)</span><button type="button" className={buttonClass('outline','sm')} onClick={()=>{setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword:string;expiresAt:string}>('accounts/'+id+'/temporary-password',{});setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})},'Temporary password reissued.')}}>Reissue temporary password</button></div>
+    <form key={'recover-'+id} className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[13.5px]" onSubmit={e=>{e.preventDefault();void save(()=>api('accounts/'+id+'/recover-mfa',{identityVerified:true}),'Authenticators reset.')}}><label className="flex items-center gap-2 text-muted"><input type="checkbox" required/>I verified this staff member’s identity outside the app.</label><button className={buttonClass('destructive','sm')}>Reset authenticators</button></form>
+   </div>}
+  </section>
+ </div>
 }
+
+export function IssueTerms({rows,api,save}:WorkflowProps){
+ const current=group(rows,'terms').find(r=>!r.closed_at)
+ return <section className="max-w-3xl overflow-hidden rounded-xl border border-line bg-white"><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save(()=>api('records/terms',{data:{body:f.get('body')}}),'Terms version published.')}} className="p-5">
+  <Field label="Terms shown during issue"><textarea name="body" required minLength={20} rows={8} defaultValue={current?.data.body||draftTerms}/></Field>
+  <p className="text-[13px] text-muted">{current?'Current version published '+formatDateTime(current.created_at)+'. ':''}Publishing creates a new version; earlier issues keep the version they were signed against.</p>
+  <label className="mt-3 flex items-center gap-2 text-[14px] font-semibold"><input type="checkbox" required/>Guardium has approved this wording for staff use.</label>
+  <div className="mt-4"><button className={buttonClass('primary')}>Publish terms version</button></div>
+ </form></section>
+}
+export {Button}

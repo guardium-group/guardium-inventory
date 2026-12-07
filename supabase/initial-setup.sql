@@ -87,7 +87,7 @@ grant select,insert,update on inventory.import_rows to guardium_worker;
 -- 202611300003_retention_view.sql
 create view inventory.expiry as
  select id::text, kind, case
-  when kind='request' then closed_at + interval '1 year'
+  when kind='request' then coalesce(closed_at, created_at) + interval '1 year' -- open requests: 1 year after submission (202612010001)
   when kind='check' then created_at + interval '2 years'
   when kind='employee' and data->>'ended' is not null then ((data->>'ended')::date + interval '3 years') at time zone 'America/Edmonton'
  end as expires, hold

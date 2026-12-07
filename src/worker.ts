@@ -50,7 +50,14 @@ async function claim(tx:Tx,id:string,s:Staff,action:string){
  if(!previous.length)throw new Fault('Operation ID already in use',409)
  return false
 }
-app.use('/api/*',async(c,next)=>{c.header('Cache-Control','no-store');await next()})
+app.use('/api/*',async(c,next)=>{
+ c.header('Cache-Control','no-store')
+ c.header('X-Content-Type-Options','nosniff')
+ c.header('Referrer-Policy','no-referrer')
+ c.header('X-Frame-Options','DENY')
+ c.header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'")
+ await next()
+})
 app.get('/api/config',c=>c.json({url:c.env.SUPABASE_URL,key:c.env.SUPABASE_PUBLISHABLE_KEY,turnstile:c.env.TURNSTILE_SITE_KEY}))
 app.use('/api/*',async(c,next)=>{
  const databaseUrl=c.env.HYPERDRIVE?.connectionString||c.env.DATABASE_URL
@@ -222,7 +229,11 @@ app.post('/api/staff/requests/:id',async c=>{
  const id=uuid.parse(c.req.param('id')),b=z.object({status:z.enum(['approved','declined']),employee:uuid.optional()}).parse(await c.req.json())
  await c.var.db.transaction(async tx=>{
   if((await row(tx,id,'request',true)).data.status!=='pending')throw new Fault('Request was already reviewed',409)
-  if(b.status==='approved'){if(!b.employee)throw new Fault('Verify the employee first');await row(tx,b.employee,'employee')}
+  if(b.status==='approved'){
+   if(!b.employee)throw new Fault('Verify the employee first')
+   const employee=await row(tx,b.employee,'employee')
+   if(employee.data.ended&&String(employee.data.ended)<new Intl.DateTimeFormat('en-CA',{timeZone:'America/Edmonton'}).format(new Date()) /* today in Alberta, YYYY-MM-DD */)throw new Fault('This employee’s employment has ended. Choose a current employee.',409)
+  }
   await tx.execute(sql`update inventory.records set data=data||${j(b)}::jsonb,closed_at=case when ${b.status}='declined' then now() else null end where id=${id}`)
   await audit(tx,c.var.staff,'request.'+b.status,id)
  })
@@ -238,6 +249,8 @@ async function updateBalance(tx:Tx,item:string,at:string,a:number,i:number){
 const movement=z.object({id:uuid,item:uuid,location:uuid,destination:uuid.optional(),employee:uuid.optional(),request:uuid.optional(),order:uuid.optional(),asset:uuid.optional(),kind:z.enum(movementKinds),quantity:qty,reason:short,condition:blank.optional(),signature:short.optional(),terms:uuid.optional(),accepted:z.boolean().optional()})
 app.get('/api/staff/stock',async c=>{need(c.var.staff,'inventory','issue','purchasing','sites');return c.json(await c.var.db.execute(sql`select * from inventory.stock`))})
 app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select * from inventory.movements order by created_at desc limit 500`))})
+// What each employee currently holds, over the full history: issued minus returned, lost and damaged.
+app.get('/api/staff/holdings',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select employee,item,sum(case when kind='issue' then quantity else -quantity end)::int quantity,min(created_at) filter (where kind='issue') since from inventory.movements where employee is not null and kind in ('issue','return','lost','damaged') group by employee,item having sum(case when kind='issue' then quantity else -quantity end)>0 order by employee,item`))})
 app.post('/api/staff/movements',async c=>{
  const b=movement.parse(await c.req.json()),s=c.var.staff
  if(b.order&&b.kind!=='receive')throw new Fault('Purchase orders only accept receipts')

@@ -1,0 +1,113 @@
+import {describe,expect,test} from 'vitest'
+import type {RecordRow,Stock} from '../src/api'
+import {availableNow,employeeLedger,employeeMatches,itemBalances,lookupCode,requestProgress,stockStatus,type Movement} from '../src/lib/inventory'
+
+const at='2026-11-20T12:00:00Z'
+const rec=(id:string,kind:string,data:Record<string,any>,extra:Partial<RecordRow>={}):RecordRow=>({id,kind,data,created_at:at,updated_at:at,closed_at:null,...extra})
+const mv=(id:string,kind:string,item:string,quantity:number,extra:Partial<Movement>={}):Movement=>({id,kind,item,quantity,location:'loc-main',destination:null,employee:'emp-1',actor:'staff',details:{},created_at:at,...extra})
+
+const shirt=rec('item-shirt','item',{name:'Black long-sleeve shirt',sku:'UNI-LSS-M',size:'M',threshold:4})
+const jacket=rec('item-jacket','item',{name:'Stormtech 3-in-1 jacket',sku:'UNI-JKT-XL',size:'XL',threshold:3})
+const noThreshold=rec('item-tie','item',{name:'Tie',sku:'UNI-TIE-OS',size:'One size',threshold:0})
+const main=rec('loc-main','location',{name:'Main room',type:'room'})
+const shelf=rec('loc-shelf','location',{name:'Shelf B',type:'shelf'})
+const site=rec('site-north','site',{name:'North Gate',checklist:['Radio']})
+const rows=[shirt,jacket,noThreshold,main,shelf,site]
+const stock:Stock[]=[
+ {item:'item-shirt',location:'loc-main',available:14,inspection:0},
+ {item:'item-jacket',location:'loc-main',available:1,inspection:0},
+ {item:'item-jacket',location:'loc-shelf',available:1,inspection:1},
+ {item:'item-jacket',location:'site-north',available:6,inspection:0},
+ {item:'item-jacket',location:'unknown-site',available:2,inspection:0},
+]
+
+describe('stock',()=>{
+ test('balances list each location with stock, largest first, and name hidden sites generically',()=>{
+  const b=itemBalances('item-jacket',stock,rows)
+  expect(b.map(x=>[x.name,x.kind,x.available,x.inspection])).toEqual([
+   ['North Gate','site',6,0],['Site stock','unknown',2,0],['Main room','location',1,0],['Shelf B','location',1,1],
+  ])
+ })
+ test('available now counts only room, shelf and bin stock, like the existing low-stock rule',()=>{
+  expect(availableNow('item-jacket',stock,rows)).toEqual({available:2,inspection:1})
+  expect(availableNow('item-missing',stock,rows)).toEqual({available:0,inspection:0})
+ })
+ test('status is out at zero, low at or under a positive threshold, otherwise ok',()=>{
+  expect(stockStatus(jacket,2)).toBe('low')
+  expect(stockStatus(jacket,3)).toBe('low')
+  expect(stockStatus(jacket,4)).toBe('ok')
+  expect(stockStatus(jacket,0)).toBe('out')
+  expect(stockStatus(noThreshold,0)).toBe('out')
+  expect(stockStatus(noThreshold,1)).toBe('ok')
+ })
+})
+
+describe('requests',()=>{
+ test('progress reports requested, issued and outstanding per line and in total',()=>{
+  const r=rec('req','request',{status:'partial',lines:[{item:'item-shirt',quantity:2},{item:'item-jacket',quantity:1}],issued:{'item-shirt':2}})
+  expect(requestProgress(r)).toEqual({requested:3,issued:2,outstanding:1,lines:[{item:'item-shirt',requested:2,issued:2,outstanding:0},{item:'item-jacket',requested:1,issued:0,outstanding:1}]})
+ })
+ test('employee matches rank name and phone together above either alone and skip unrelated people',()=>{
+  const employees=[
+   rec('e-partial','employee',{name:'J. Avery',phone:'780 555 0199',number:'0988',group:'Static guards',ended:null}),
+   rec('e-exact','employee',{name:'Jordan Avery',phone:'(780) 555-0142',number:'1042',group:'Mobile guards',ended:null}),
+   rec('e-phone','employee',{name:'Someone Else',phone:'780-555-0142',number:'2000',group:'Office',ended:null}),
+   rec('e-none','employee',{name:'Lee Park',phone:'780-555-0100',number:'1007',group:'Static guards',ended:null}),
+  ]
+  const request=rec('req','request',{name:'jordan  avery',phone:'780-555-0142',lines:[]})
+  expect(employeeMatches(request,employees).map(m=>[m.employee.id,m.strength])).toEqual([['e-exact','exact'],['e-phone','phone'],['e-partial','partial']])
+ })
+})
+
+describe('employee ledger',()=>{
+ test('holdings mirror the server outstanding rule: issued minus returned, lost and damaged',()=>{
+  const movements=[
+   mv('m1','issue','item-shirt',3,{created_at:'2026-11-01T10:00:00Z'}),
+   mv('m2','return','item-shirt',1,{details:{condition:'Worn',reason:'Replacement needed'},created_at:'2026-11-10T10:00:00Z'}),
+   mv('m3','lost','item-shirt',1,{details:{condition:'Lost on shift'},created_at:'2026-11-11T10:00:00Z'}),
+   mv('m4','issue','item-jacket',1,{created_at:'2026-11-12T10:00:00Z'}),
+   mv('m5','damaged','item-jacket',1,{details:{condition:'Torn'},created_at:'2026-11-13T10:00:00Z'}),
+   mv('m6','issue','item-shirt',5,{employee:'emp-other'}),
+   mv('m7','transfer','item-jacket',2,{destination:'site-north',created_at:'2026-11-14T10:00:00Z'}),
+  ]
+  const requests=[
+   rec('r-approved','request',{status:'approved',employee:'emp-1',lines:[{item:'item-jacket',quantity:2}],issued:{}}),
+   rec('r-partial','request',{status:'partial',employee:'emp-1',lines:[{item:'item-shirt',quantity:2},{item:'item-tie',quantity:1}],issued:{'item-shirt':2}}),
+   rec('r-pending','request',{status:'pending',lines:[{item:'item-shirt',quantity:1}]}),
+   rec('r-other','request',{status:'approved',employee:'emp-other',lines:[{item:'item-shirt',quantity:1}],issued:{}}),
+  ]
+  const l=employeeLedger('emp-1',movements,requests)
+  expect(l.holds).toEqual([{item:'item-shirt',quantity:1,since:'2026-11-01T10:00:00Z'}])
+  expect(l.awaiting).toEqual([{request:'r-approved',item:'item-jacket',quantity:2},{request:'r-partial',item:'item-tie',quantity:1}])
+  expect(l.requests.map(r=>r.id).sort()).toEqual(['r-approved','r-partial'])
+  expect(l.returns.map(m=>m.id)).toEqual(['m2'])
+  expect(l.lostDamaged.map(m=>m.id)).toEqual(['m5','m3'])
+  expect(l.siteAssignments.map(m=>m.id)).toEqual(['m7'])
+  expect(l.lastActivity).toBe('2026-11-14T10:00:00Z')
+  expect(l.truncated).toBe(false)
+ })
+ test('server holdings (full history) take precedence over the 500-movement estimate',()=>{
+  const recent=[mv('m1','issue','item-shirt',1,{created_at:'2026-11-20T10:00:00Z'})]
+  const server=[{employee:'emp-1',item:'item-shirt',quantity:3,since:'2025-01-05T10:00:00Z'},{employee:'emp-2',item:'item-shirt',quantity:9,since:null}]
+  expect(employeeLedger('emp-1',recent,[],server).holds).toEqual([{item:'item-shirt',quantity:3,since:'2025-01-05T10:00:00Z'}])
+  expect(employeeLedger('emp-1',recent,[]).holds).toEqual([{item:'item-shirt',quantity:1,since:'2026-11-20T10:00:00Z'}])
+ })
+ test('flags history that may be cut off at the 500-movement limit',()=>{
+  const many=Array.from({length:500},(_,i)=>mv('m'+i,'receive','item-shirt',1,{employee:null}))
+  expect(employeeLedger('emp-1',many,[]).truncated).toBe(true)
+ })
+})
+
+describe('label lookup',()=>{
+ test('resolves printed label ids, SKUs and asset tags across items, locations and assets',()=>{
+  const asset=rec('asset-1','asset',{tag:'RAD-007',item:'item-radio',status:'assigned'})
+  const all=[...rows,asset]
+  expect(lookupCode('loc-shelf',all)?.row.id).toBe('loc-shelf')
+  expect(lookupCode(' uni-lss-m ',all)?.row.id).toBe('item-shirt')
+  expect(lookupCode('rad-007',all)?.kind).toBe('asset')
+  expect(lookupCode('nothing',all)).toBeNull()
+  // A location label prints its name, so typing the printed name resolves it too.
+  expect(lookupCode('shelf b',all)?.row.id).toBe('loc-shelf')
+  expect(lookupCode('',all)).toBeNull()
+ })
+})

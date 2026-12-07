@@ -1,10 +1,12 @@
 import {useState} from 'react'
 import type {Send} from './api'
-import {Button,Card} from './ui'
+import {buttonClass} from './ui'
+import {Icon} from './components/icons'
 function decode(s:string){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')),c=>c.charCodeAt(0))}
+export const pushSupported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window
 export function NotificationSettings({api}:{api:Send}){
  const [status,setStatus]=useState('')
- if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return null
+ const supported=pushSupported()
  async function enable(){
   try{
    const {publicKey}=await api<{publicKey?:string}>('push/key')
@@ -23,5 +25,12 @@ export function NotificationSettings({api}:{api:Send}){
    setStatus('Browser notifications disabled on this device.')
   }catch(e){setStatus((e as Error).message)}
  }
- return <Card><h2>Browser notifications</h2><p>Notifications show a generic message. Open the app to review the update.</p><Button className="secondary" onClick={()=>void enable()}>Enable on this device</Button><Button className="secondary" onClick={()=>void disable()}>Disable on this device</Button><p role="status">{status}</p></Card>
+ return <section aria-labelledby="notifications-h" className="max-w-4xl overflow-hidden rounded-xl border border-line bg-white">
+  <div className="border-b border-line px-5 py-4"><h2 id="notifications-h" className="font-display text-[16px] font-bold">Browser notifications</h2><p className="text-[13.5px] text-muted">Notifications show a generic message. Open the app to review the update.</p></div>
+  <div className="grid gap-3 px-5 py-4 md:grid-cols-[260px_1fr] md:gap-6">
+   <div><p className="text-[14px] font-bold">This device</p><p className="text-[13px] text-muted">New requests, low stock and site exceptions you have access to.</p></div>
+   {supported?<div><div className="flex flex-wrap gap-2"><button type="button" className={buttonClass('primary')} onClick={()=>void enable()}><Icon name="bell"/>Enable on this device</button><button type="button" className={buttonClass('outline')} onClick={()=>void disable()}>Disable on this device</button></div><p role="status" className="mt-2 min-h-5 text-[13.5px] text-muted">{status}</p></div>
+   :<div className="rounded-lg border border-dashed border-line-strong p-3 text-[13.5px] text-muted">Notifications aren’t supported in this browser. On iPhone, add the app to your home screen first.</div>}
+  </div>
+ </section>
 }
