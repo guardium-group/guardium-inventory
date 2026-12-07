@@ -63,7 +63,15 @@ The device suite checks, on every size:
 Authenticator-app MFA was replaced with a 6-digit code emailed by the Worker, for every account including superadmins, on every sign-in. Supabase Auth has no email second factor, so the Worker issues the codes and records verified sessions in `inventory.verified_sessions`.
 
 - **Accepted risk:** password reset and the sign-in code both go to the same mailbox. Anyone who controls a staff mailbox can take over that account, admins included. The owner accepted this on 7 December 2026. Mitigations: a "password was changed" email after every change, codes bound to one session with a 10-minute life and 5 tries, and every send, rejection and verification in the audit log.
-- **Deploy order:** apply `supabase/migrations/202612070001_email_sign_in_codes.sql` → set the `RESEND_API_KEY` and `EMAIL_FROM` Worker secrets → deploy. Deploying first breaks every sign-in.
+- **Email is now required to sign in.** If Resend is down, the API key expires, the sender domain lapses or the daily sending quota runs out, nobody can finish signing in, superadmins included. Check the Resend plan's daily cap: it's shared with Supabase's password-reset emails if both use the same account.
+- **Deploy order:**
+  1. Apply **only** `supabase/migrations/202612070001_email_sign_in_codes.sql`. `202612010001_open_request_expiry.sql` stays on hold until Guardium confirms the period.
+  2. Set the `RESEND_API_KEY` and `EMAIL_FROM` Worker secrets.
+  3. Deploy.
+  4. Sign in with an emailed code and confirm it works.
+  5. Only then turn off TOTP in Supabase → Authentication → Multi-Factor.
+
+  Deploying before steps 1–2 breaks every sign-in. Turning TOTP off before step 4 locks everyone out of the version still running.
 - After deploying, every signed-in device is asked for a code once, because existing sessions aren't in `verified_sessions` yet.
 
 ## Still to verify on staging, with real services and synthetic data
@@ -74,6 +82,7 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 - [ ] Sign in as a new staff member: temporary password → personal password → emailed 6-digit code → dashboard. Check the code email arrives within a minute, isn't marked as spam, and contains no links.
 - [ ] Reset a password by email: delivery through Resend, then the `/recover` link → emailed code → new password. Confirm the "password was changed" notice arrives.
 - [ ] Sign out everywhere from Settings → Staff accounts. The old session must stop working.
+- [ ] With an account that had an authenticator: verify an emailed code, then check whether removing the old factor signed that session out. If it did, expect one extra sign-in (or a second reset link on `/recover`) the first time.
 - [ ] Submit a genuine Turnstile request on `/request`. Confirm the rate limit returns 429 after 8 requests in a minute.
 - [ ] Issue the same SKU from two devices at the same moment. Exactly one succeeds and stock never goes negative. PGlite is a single session, so real row-lock contention can only be tested on real Postgres.
 - [ ] Confirm the security headers are present and that browser devtools show no CSP violations during sign-in, Turnstile, the emailed-code step and label printing.
