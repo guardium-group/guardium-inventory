@@ -1,2 +1,108 @@
 @import "tailwindcss";
-:root{font-family:system-ui,sans-serif;color:#172a40;background:#f2f6fa;color-scheme:light}body{margin:0}header{background:#142840;color:#fff;border-bottom:4px solid #1b9d85;padding:1rem max(1rem,calc((100% - 1180px)/2));display:flex;justify-content:space-between;gap:1rem;align-items:center}header a{color:#fff}main{max-width:1180px;margin:auto;padding:1.25rem}nav{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0}h1{font-size:2rem;font-weight:750}h2{font-size:1.2rem;font-weight:700;margin-bottom:.6rem}h3{font-weight:700}p{margin:.45rem 0}.card{background:#fff;border:1px solid #cbd6e0;border-radius:.65rem;padding:1rem;margin-bottom:1rem}.label{display:grid;gap:.3rem;margin:.55rem 0;font-weight:600}.field,select,textarea{width:100%;padding:.55rem .65rem;border:1px solid #8596a9;border-radius:.35rem;color:#142840;background:white}.button{display:inline-flex;justify-content:center;padding:.55rem .85rem;border-radius:.35rem;background:#12685c;color:white;font-weight:650;margin:.2rem .2rem .2rem 0;cursor:pointer}.button.secondary{background:#e1e9f1;color:#142840}.button:disabled{opacity:.5;cursor:not-allowed}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1rem}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem}.stat{font-size:1.75rem;font-weight:750}.hint{color:#465d74}.error{color:#8b1828;background:#fdecef;padding:.6rem}.row{padding:.6rem 0;border-top:1px solid #dae2ea}.row:first-child{border-top:0}a{text-decoration:underline}input[type=checkbox]{width:auto;margin-right:.45rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid #dae2ea;padding:.5rem}.table{overflow:auto}.narrow{max-width:590px;margin:auto}.row-actions{display:flex;flex-wrap:wrap;gap:.3rem}.note{background:#e5f4f0;padding:.65rem}details{margin-bottom:.7rem}summary{cursor:pointer;font-weight:650}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #087d6b;outline-offset:2px}@media print{header,nav,.no-print{display:none}.card{border:0}}
+
+/* ─── Guardium Inventory tokens ───────────────────────────────────────────────
+   Token names follow guardium_security/app/globals.css so both projects share one
+   vocabulary. App rules (docs/design.md): night primary, brand red only for the
+   brand (logo, active nav, eyebrows, Mark), red tones inside the app mean problems. */
+@theme {
+  --color-night: #0a0c10;
+  --color-paper: #f4f2ee;
+  --color-maroon: #3a0006;
+  --color-guardium: #d1000b;
+  --color-red-on-dark: #ff4d55;
+  --color-eyebrow-on-dark: #ff6b70;
+  --color-ink: #0a0c10;
+  --color-muted: #4b5563;
+  --color-line: #e5e7eb;
+  --color-line-strong: #d1d5db;
+  --color-surface: #ffffff;
+  --color-primary: #0a0c10;
+  --color-primary-hover: #1f2937;
+  --color-primary-foreground: #ffffff;
+
+  /* shadcn bridge, as in the website */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-card: var(--card);
+  --color-destructive: var(--destructive);
+
+  --font-sans: "Mulish Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Archivo Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+:root {
+  --background: #f4f2ee;
+  --foreground: #0a0c10;
+  --card: #ffffff;
+  --border: #e5e7eb;
+  --ring: #0a0c10;
+  --destructive: #b91c1c;
+  color-scheme: light;
+}
+
+@utility num { font-variant-numeric: tabular-nums; }
+@utility eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.16em]; }
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font-family: var(--font-sans); color: var(--color-ink); background: var(--color-paper); -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+  .on-dark :focus-visible { outline-color: #ffffff; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--color-ink); width: 1rem; height: 1rem; }
+  select, textarea { width: 100%; padding: 0.55rem 0.75rem; border: 1px solid var(--color-line-strong); border-radius: 0.5rem; color: var(--color-ink); background: #fff; font: inherit; font-size: 14px; }
+  select { min-height: 2.5rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; }
+  details > summary { cursor: pointer; font-weight: 650; }
+}
+
+/* Classes used by screens kept from the first version (Sites, Reports, Purchasing,
+   Movements, Settings forms). Restyled to the brand; utilities still win over them. */
+@layer components {
+  .card { background: #fff; border: 1px solid var(--color-line); border-radius: 12px; padding: 1.25rem; margin-bottom: 1rem; }
+  .card > h2, .card h2 { font-family: var(--font-display); font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 0.75rem; }
+  .card h3 { font-weight: 700; }
+  .card p { margin: 0.45rem 0; }
+  .label { display: grid; gap: 0.35rem; margin: 0.6rem 0; font-size: 13.5px; font-weight: 600; }
+  .field { width: 100%; min-height: 2.5rem; padding: 0.5rem 0.75rem; border: 1px solid var(--color-line-strong); border-radius: 0.5rem; color: var(--color-ink); background: #fff; font-size: 14px; }
+  .field[type="checkbox"] { width: 1rem; min-height: 0; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 1rem; }
+  .stat { font-family: var(--font-display); font-size: 1.75rem; font-weight: 800; }
+  .hint { color: var(--color-muted); }
+  .error { color: #7f1d1d; background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.5rem; padding: 0.6rem 0.75rem; font-size: 13.5px; }
+  .note { background: var(--color-paper); border: 1px solid var(--color-line); border-radius: 0.5rem; padding: 0.65rem 0.75rem; font-size: 13.5px; }
+  .row { padding: 0.65rem 0; border-top: 1px solid var(--color-line); font-size: 14px; }
+  .row:first-child { border-top: 0; }
+  .table { overflow-x: auto; }
+  .table th, .table td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--color-line); font-size: 13.5px; }
+  .table th { font-size: 12px; font-weight: 650; color: var(--color-muted); background: color-mix(in srgb, var(--color-paper) 70%, white); }
+  .narrow { max-width: 590px; margin: auto; }
+  .block { display: block; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  fieldset { border: 1px solid var(--color-line); border-radius: 0.75rem; padding: 0.5rem 0.85rem 0.75rem; margin: 0.5rem 0; }
+  legend { padding: 0 0.35rem; font-size: 13px; font-weight: 650; }
+  .card label:has(> input[type="checkbox"]) { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; font-size: 14px; }
+}
+
+/* Touch screens of any width (phones and tablets) get 44px targets; mouse users keep the compact desktop density.
+   Unlayered on purpose so it wins over compact size utilities. Inline links inside sentences are unaffected. */
+@media (pointer: coarse) {
+  :is(button, select, textarea, [role="tab"], input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"])) { min-height: 44px; }
+  :is(button, [role="tab"]) { min-width: 44px; }
+  a[href] { min-height: 44px; }
+  /* iOS Safari zooms into focused fields under 16px. */
+  input, select, textarea { font-size: 16px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
+@media print {
+  .no-print, aside, header { display: none !important; }
+  .card { border: 0; }
+}
