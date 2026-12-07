@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {authClient,request,type Config,type Staff,type Send} from './api'
+import {ApiError,authClient,request,type Config,type Staff,type Send} from './api'
+import {authErrorMessage} from './lib/auth-input'
 import {firstSignInState} from './password-state'
 import { Login } from './login'
 import { Workspace } from './workspace'
@@ -28,14 +29,21 @@ function App(){
    const claims=JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))
    const setup=firstSignInState(claims.app_metadata)
    if(setup!=='ready'){setStaff(undefined);setPhase(setup==='password'?'set-password':'temporary-expired');return}
-   if(location.pathname==='/recover'){setPhase('recover');return}
-   const {data}=await auth.auth.mfa.getAuthenticatorAssuranceLevel()
-   if((data?.currentLevel||claims.aal)!=='aal2'){setStaff(undefined);setPhase('mfa');return}
    setToken(session.access_token);setEmail(session.user.email)
    try{const s=await request<Staff>('staff/me',undefined,session.access_token);await local('staff:'+session.user.id,s);setStaff(s)}
-   catch(e){if(navigator.onLine)throw e;setStaff(await local<Staff>('staff:'+session.user.id))}
+   catch(e){
+    // The server admits a session only after its emailed sign-in code is verified.
+    if(e instanceof ApiError&&e.code==='email_code_required'){setStaff(undefined);setPhase('email-code');return}
+    // Offline: carry on with the staff record this device cached at the last verified sign-in.
+    if(e instanceof ApiError||navigator.onLine)throw e
+    const cached=await local<Staff>('staff:'+session.user.id)
+    if(!cached)throw e
+    setStaff(cached)
+   }
+   // A password-reset link lands here only after the emailed code, so a mailbox link alone can't open this form.
+   if(location.pathname==='/recover'){setPhase('recover');return}
    setPhase('staff')
-  }catch(e){setError((e as Error).message);setPhase('signin')}
+  }catch(e){setError(e instanceof ApiError?e.message:authErrorMessage(e));setPhase('signin')}
  }
  useEffect(()=>{if(!auth)return;void refresh();const {data:{subscription}}=auth.auth.onAuthStateChange(()=>setTimeout(()=>void refresh(),0));return()=>subscription.unsubscribe()},[auth])
  if(location.pathname==='/request')return <PublicRequest config={config}/>
@@ -45,6 +53,9 @@ function App(){
  // (they hold field data that hasn't reached the server) and sync the next time this person signs in online.
  async function signOut(){
   if(staff){try{const queue=await local<unknown[]>('checks:'+staff.id);await Promise.all([remove('staff:'+staff.id),remove('sites:'+staff.id),...(queue?.length?[]:[remove('checks:'+staff.id)])])}catch{}}
+  // End the verified session on the server too, so this session's token can't reach staff routes again.
+  const {data}=await auth?.auth.getSession()??{data:{session:null}}
+  if(data.session)await request('sign-out',{},data.session.access_token).catch(()=>undefined)
   await auth?.auth.signOut()
  }
  if(phase==='staff'&&staff)return <Workspace staff={staff} api={api} email={email} onSignOut={()=>void signOut()}/>

@@ -7,14 +7,16 @@ import { z } from 'zod'
 import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
+import { MailUnavailable,passwordChangedEmail,sendMail,signInCodeEmail } from './email'
+import { codeLifetimeMs,codeMaxAttempts,codeResendSeconds,codeSendsPerHour,hashSignInCode,maskEmail,newSalt,newSignInCode,sameDigest } from './sign-in-code'
 import { movementKinds,permissionNames,stockDelta } from './domain'
-type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
+type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;RESEND_API_KEY?:string;EMAIL_FROM?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
 type Row={id:string;kind:string;data:Record<string,any>;created_at:string;updated_at:string;closed_at:string|null}
 type Db=ReturnType<typeof drizzle>
 type Tx=Parameters<Parameters<Db['transaction']>[0]>[0]
-const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff}}>()
-class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400){super(message)}}
+const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff;session:string}}>()
+class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400,readonly code?:string){super(message)}}
 const uuid=z.uuid(), short=z.string().trim().min(1).max(250), blank=z.string().max(250), qty=z.number().int().positive().max(1000000)
 const line=z.object({item:uuid,quantity:qty})
 const schemas={
@@ -111,22 +113,119 @@ app.post('/api/onboarding/password',async c=>{
    if(error)throw new Fault('Could not set that password. Check the password requirements and try again.',400)
   }finally{await proof.auth.signOut({scope:'local'}).catch(()=>undefined)}
   await audit(tx,{id,superadmin:false,permissions:[],sites:[]},'staff.initial_password').catch(()=>undefined)
- })
+  return user.email!
+ }).then(email=>notifyPasswordChanged(c.env,email))
  return c.json({ok:true})
 })
 
-app.use('/api/staff/*',async(c,next)=>{
+// ---- Sessions: Supabase password sign-in, then a 6-digit code emailed by this Worker ----
+// Supabase Auth has no email second factor, so a session (the JWT session_id claim) is admitted to staff routes
+// only after its emailed code is verified and recorded in inventory.verified_sessions.
+const sessionId=z.string().min(1).max(100)
+async function sessionClaims(c:{env:Env;req:{header(name:string):string|undefined}}){
  const token=c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
  if(!token)throw new Fault('Sign in first',401)
  const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false}})
  const {data,error}=await client.auth.getClaims(token)
- if(error||!data?.claims.sub)throw new Fault('Sign in again',401)
- if(!staffSessionAllowed(data.claims.aal,data.claims.app_metadata))throw new Fault(firstSignInState(data.claims.app_metadata)==='ready'?'Complete MFA first':'Finish temporary password setup first',403)
- const [s]=await c.var.db.execute<Staff>(sql`select id,superadmin,permissions,sites from inventory.staff where id=${data.claims.sub} and active and auth_after<=${data.claims.iat||0}`)
+ const session=sessionId.safeParse(data?.claims.session_id)
+ if(error||!data?.claims.sub||!session.success)throw new Fault('Sign in again',401)
+ return {sub:data.claims.sub,iat:Number(data.claims.iat)||0,session:session.data,setup:firstSignInState(data.claims.app_metadata),metadata:data.claims.app_metadata}
+}
+const adminClient=(env:Env)=>createClient(env.SUPABASE_URL,env.SUPABASE_SECRET_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
+async function staffEmail(env:Env,id:string){
+ const {data,error}=await adminClient(env).auth.admin.getUserById(id)
+ if(error||!data.user?.email)throw new Fault('Staff access is unavailable',403)
+ return data.user
+}
+async function notifyPasswordChanged(env:Env,email:string){
+ const message=passwordChangedEmail(new Date())
+ await sendMail(env,email,message.subject,message.text).catch(e=>console.error(JSON.stringify({event:'password_notice_failed',name:(e as Error).name})))
+}
+app.post('/api/sign-out',async c=>{
+ const claims=await sessionClaims(c)
+ await c.var.db.execute(sql`delete from inventory.verified_sessions where session_id=${claims.session} and staff_id=${claims.sub}`)
+ await c.var.db.execute(sql`delete from inventory.sign_in_codes where session_id=${claims.session} and staff_id=${claims.sub}`)
+ return c.json({ok:true})
+})
+app.use('/api/session/*',async(c,next)=>{
+ const claims=await sessionClaims(c)
+ if(claims.setup!=='ready')throw new Fault('Finish temporary password setup first',403)
+ const [s]=await c.var.db.execute<Staff>(sql`select id,superadmin,permissions,sites from inventory.staff where id=${claims.sub} and active and auth_after<=${claims.iat}`)
  if(!s)throw new Fault('Staff access is unavailable',403)
- c.set('staff',s);await next()
+ c.set('staff',s);c.set('session',claims.session);await next()
+})
+app.post('/api/session/email-code',async c=>{
+ const s=c.var.staff,session=c.var.session
+ if(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM)throw new Fault('Sign-in codes can’t be sent right now. Contact your administrator.',503)
+ const user=await staffEmail(c.env,s.id)
+ const sentTo=await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${s.id},574))`)
+  const [recent]=await tx.execute<{wait:boolean}>(sql`select last_sent_at>now()-make_interval(secs=>${codeResendSeconds}) as wait from inventory.sign_in_codes where session_id=${session}`)
+  if(recent?.wait)throw new Fault('Wait a minute before asking for another code.',429)
+  const [{n}]=await tx.execute<{n:number}>(sql`select count(*)::int n from inventory.audit where actor=${s.id} and action='staff.sign_in_code_sent' and created_at>now()-interval '1 hour'`)
+  if(n>=codeSendsPerHour)throw new Fault('Too many codes requested. Wait an hour, or contact your administrator.',429)
+  const code=newSignInCode(),salt=newSalt()
+  const hash=await hashSignInCode(code,salt,session)
+  await tx.execute(sql`insert into inventory.sign_in_codes(session_id,staff_id,code_hash,salt,expires_at,attempts,last_sent_at)
+   values(${session},${s.id},${hash},${salt},now()+make_interval(secs=>${codeLifetimeMs/1000}),0,now())
+   on conflict(session_id) do update set code_hash=excluded.code_hash,salt=excluded.salt,expires_at=excluded.expires_at,attempts=0,last_sent_at=now()
+   where inventory.sign_in_codes.staff_id=excluded.staff_id`)
+  await audit(tx,s,'staff.sign_in_code_sent')
+  const message=signInCodeEmail(code)
+  // Sent inside the transaction: if the email can't be sent, nothing is recorded and the person can retry.
+  try{await sendMail(c.env,user.email!,message.subject,message.text)}
+  catch(e){if(e instanceof MailUnavailable)throw new Fault('The code email couldn’t be sent. Try again in a minute.',503);throw e}
+  return maskEmail(user.email!)
+ })
+ return c.json({sentTo,expiresInSeconds:codeLifetimeMs/1000,resendAfterSeconds:codeResendSeconds})
+})
+app.post('/api/session/email-code/verify',async c=>{
+ const s=c.var.staff,session=c.var.session
+ const input=z.object({code:z.string().regex(/^\d{6}$/)}).safeParse(await c.req.json().catch(()=>null))
+ if(!input.success)throw new Fault('Enter the 6-digit code from the email.')
+ // The attempt is counted and committed before the result is reported, so a wrong guess can't be rolled back.
+ const outcome=await c.var.db.transaction(async tx=>{
+  const [row]=await tx.execute<{code_hash:string;salt:string;expired:boolean;attempts:number}>(sql`select code_hash,salt,expires_at<=now() expired,attempts from inventory.sign_in_codes where session_id=${session} and staff_id=${s.id} for update`)
+  if(!row||row.expired)return 'expired' as const
+  if(row.attempts>=codeMaxAttempts)return 'locked' as const
+  await tx.execute(sql`update inventory.sign_in_codes set attempts=attempts+1 where session_id=${session}`)
+  if(!sameDigest(await hashSignInCode(input.data.code,row.salt,session),row.code_hash)){
+   await audit(tx,s,'staff.sign_in_code_rejected')
+   return row.attempts+1>=codeMaxAttempts?'locked' as const:'wrong' as const
+  }
+  await tx.execute(sql`delete from inventory.sign_in_codes where session_id=${session}`)
+  await tx.execute(sql`insert into inventory.verified_sessions(session_id,staff_id) values(${session},${s.id}) on conflict(session_id) do nothing`)
+  await audit(tx,s,'staff.sign_in_verified')
+  return 'verified' as const
+ })
+ if(outcome==='expired')throw new Fault('That code has expired. Send a new code.',400,'code_expired')
+ if(outcome==='locked')throw new Fault('Too many wrong codes. Send a new code.',400,'code_locked')
+ if(outcome==='wrong')throw new Fault('That code didn’t match. Check the newest email and try again.',400,'code_wrong')
+ // Authenticator factors from before emailed codes would make Supabase demand aal2 for password changes.
+ const admin=adminClient(c.env)
+ const {data}=await admin.auth.admin.getUserById(s.id)
+ for(const factor of data?.user?.factors??[])await admin.auth.admin.mfa.deleteFactor({userId:s.id,id:factor.id}).catch(()=>undefined)
+ return c.json({ok:true})
+})
+
+app.use('/api/staff/*',async(c,next)=>{
+ const claims=await sessionClaims(c)
+ if(claims.setup!=='ready')throw new Fault('Finish temporary password setup first',403)
+ const [s]=await c.var.db.execute<Staff&{verified:boolean}>(sql`select id,superadmin,permissions,sites,exists(select from inventory.verified_sessions v where v.session_id=${claims.session} and v.staff_id=s.id) verified from inventory.staff s where id=${claims.sub} and active and auth_after<=${claims.iat}`)
+ if(!s)throw new Fault('Staff access is unavailable',403)
+ if(!staffSessionAllowed(s.verified,claims.metadata))throw new Fault('Enter the sign-in code we emailed you',403,'email_code_required')
+ const {verified:_,...staff}=s
+ c.set('staff',staff);c.set('session',claims.session);await next()
 })
 app.get('/api/staff/me',c=>c.json(c.var.staff))
+app.post('/api/staff/password-changed',async c=>{
+ const s=c.var.staff
+ const [{n}]=await c.var.db.execute<{n:number}>(sql`select count(*)::int n from inventory.audit where actor=${s.id} and action='staff.password_changed' and created_at>now()-interval '1 hour'`)
+ if(n>=3)return c.json({ok:true})
+ await audit(c.var.db,s,'staff.password_changed')
+ await notifyPasswordChanged(c.env,(await staffEmail(c.env,s.id)).email!)
+ return c.json({ok:true})
+})
 app.get('/api/staff/accounts',async c=>{if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403);return c.json(await c.var.db.execute(sql`select * from inventory.staff order by email`))})
 app.post('/api/staff/accounts',async c=>{
  if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403)
@@ -182,6 +281,7 @@ app.post('/api/staff/accounts/:id/recover-mfa',async c=>{
  await c.var.db.transaction(async tx=>{
   await tx.execute(sql`update inventory.staff set auth_after=floor(extract(epoch from now()))::int+1 where id=${id}`)
   await tx.execute(sql`delete from inventory.push_subscriptions where staff_id=${id}`)
+  await tx.execute(sql`delete from inventory.verified_sessions where staff_id=${id}`)
   await audit(tx,s,'staff.mfa_recovery_started',id)
  })
  for(const factor of listed.data.factors){
@@ -432,6 +532,17 @@ app.post('/api/staff/import/employees',async c=>{
  })
  return c.json({count})
 })
+/** Daily: drop spent sign-in codes and cap a verified session at 30 days (then a new code is needed). */
+async function expireSessions(env:Env){
+ const databaseUrl=env.HYPERDRIVE?.connectionString||env.DATABASE_URL
+ if(!databaseUrl)return
+ const client=postgres(databaseUrl,{prepare:false,max:1,fetch_types:false})
+ try{
+  const db=drizzle(client)
+  await db.execute(sql`delete from inventory.sign_in_codes where expires_at<now()-interval '1 day'`)
+  await db.execute(sql`delete from inventory.verified_sessions where verified_at<now()-interval '30 days'`)
+ }finally{await client.end({timeout:1})}
+}
 async function expire(env:Env){
  if(env.RETENTION_ENABLED!=='true')return
  const databaseUrl=env.HYPERDRIVE?.connectionString||env.DATABASE_URL
@@ -450,7 +561,7 @@ async function expire(env:Env){
 }
 
 app.onError((e,c)=>{
- if(e instanceof Fault)return c.json({error:e.message},e.status)
+ if(e instanceof Fault)return c.json(e.code?{error:e.message,code:e.code}:{error:e.message},e.status)
  if(e instanceof z.ZodError)return c.json({error:e.issues.map(x=>x.path.join('.')+': '+x.message).join('; ')},400)
  if((e as {code?:string}).code==='23505')return c.json({error:'Record already exists'},409)
  const causes=[]
@@ -465,4 +576,4 @@ app.onError((e,c)=>{
  return c.json({error:'Operation could not be completed'},500)
 })
 app.notFound(c=>c.json({error:'Endpoint not found'},404))
-export default {fetch:app.fetch,scheduled:(_event:unknown,env:Env,context:{waitUntil(promise:Promise<unknown>):void})=>context.waitUntil(expire(env))}
+export default {fetch:app.fetch,scheduled:(_event:unknown,env:Env,context:{waitUntil(promise:Promise<unknown>):void})=>context.waitUntil(Promise.all([expireSessions(env),expire(env)]))}

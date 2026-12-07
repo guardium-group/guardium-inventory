@@ -8,9 +8,9 @@ test('temporary credentials are unique and expire before staff access',()=>{
  expect(firstSignInState(a.metadata,now)).toBe('password')
  expect(firstSignInState(a.metadata,now+86400000)).toBe('expired')
  expect(firstSignInState({},now)).toBe('ready')
- expect(staffSessionAllowed('aal2',a.metadata)).toBe(false)
- expect(staffSessionAllowed('aal1',{})).toBe(false)
- expect(staffSessionAllowed('aal2',{})).toBe(true)
+ expect(staffSessionAllowed(true,a.metadata)).toBe(false)
+ expect(staffSessionAllowed(false,{})).toBe(false)
+ expect(staffSessionAllowed(true,{})).toBe(true)
 })
 test('the replacement must differ and fit the password byte limit',()=>{
  expect(newPassword.safeParse({current:'G9!temporary-credential',password:'G9!temporary-credential'}).success).toBe(false)

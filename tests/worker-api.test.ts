@@ -14,18 +14,21 @@ const R={loc:id(2,1),siteA:id(2,2),siteB:id(2,3),shirt:id(2,4),boots:id(2,5),jor
 const now=()=>Math.floor(Date.now()/1000)
 const b64=(v:unknown)=>Buffer.from(JSON.stringify(v)).toString('base64url')
 /** Unsigned HS256 token; getClaims trusts it only after the (stubbed) Auth server accepts it. */
-function token(sub:string,{aal='aal2',app_metadata={} as Record<string,unknown>,iat=now()}={}){
- return b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub,aud:'authenticated',role:'authenticated',aal,iat,exp:iat+3600,app_metadata,amr:[{method:'totp',timestamp:iat}],session_id:'s-'+sub})+'.c2ln'
+function token(sub:string,{app_metadata={} as Record<string,unknown>,iat=now(),session='s-'+sub}={}){
+ return b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub,aud:'authenticated',role:'authenticated',aal:'aal1',iat,exp:iat+3600,app_metadata,amr:[{method:'password',timestamp:iat}],session_id:session})+'.c2ln'
 }
 let turnstileOk=true
+/** Emails the stubbed Resend API accepted, and authenticator factors the stubbed Auth admin API deleted. */
+let mail:{to:string[];subject:string;text:string}[]=[],mailOk=true,deletedFactors:string[]=[]
+const factors:Record<string,{id:string;factor_type:string;status:string}[]>={}
 let db:PGlite,server:PGLiteSocketServer,env:Record<string,unknown>
 const realFetch=globalThis.fetch
 
-async function api(path:string,{as,body,host='staff.guardiumsecurity.com'}:{as?:string;body?:unknown;host?:string}={}){
+async function api(path:string,{as,body,host='staff.guardiumsecurity.com',env:override}:{as?:string;body?:unknown;host?:string;env?:Record<string,unknown>}={}){
  const headers:Record<string,string>={}
  if(as)headers.authorization='Bearer '+(as.includes('.')?as:token(as))
  if(body!==undefined)headers['content-type']='application/json'
- const res=await worker.fetch(new Request(`https://${host}/api/${path}`,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)}),env as never)
+ const res=await worker.fetch(new Request(`https://${host}/api/${path}`,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)}),{...env,...override} as never)
  return {status:res.status,headers:res.headers,body:await res.json() as any}
 }
 const q=async<T=any>(text:string,params:unknown[]=[])=>(await db.query<T>(text,params)).rows
@@ -43,6 +46,8 @@ beforeAll(async()=>{
   [S.disabled,false,['inventory'],[],false,0],[S.revoked,false,['inventory'],[],true,now()+3600],
  ]
  for(const [sid,superadmin,permissions,sites,active,after] of staff)await q('insert into inventory.staff(id,email,superadmin,permissions,sites,active,auth_after) values($1,$2,$3,$4,$5,$6,$7)',[sid,sid+'@example.test',superadmin,permissions,sites,active,after])
+ // Every default token's session ('s-'+id) has already passed the emailed code step; the code tests use fresh sessions.
+ for(const [sid] of staff)await q('insert into inventory.verified_sessions(session_id,staff_id) values($1,$2)',['s-'+sid,sid])
  const rec=(rid:string,kind:string,data:unknown,closed=false)=>q(`insert into inventory.records(id,kind,data,closed_at) values($1,$2,$3,${closed?'now()':'null'})`,[rid,kind,JSON.stringify(data)])
  await rec(R.loc,'location',{name:'Main room',type:'room'})
  await rec(R.siteA,'site',{name:'North Gate',checklist:['Radio']})
@@ -57,7 +62,7 @@ beforeAll(async()=>{
  await q('insert into inventory.stock values($1,$2,5,0)',[R.shirt,R.loc])
  server=new PGLiteSocketServer({db,port:0,host:'127.0.0.1',maxConnections:1})
  await server.start()
- env={SUPABASE_URL:SUPABASE,SUPABASE_PUBLISHABLE_KEY:'publishable',SUPABASE_SECRET_KEY:'secret',DATABASE_URL:`postgres://postgres:postgres@${server.getServerConn()}/postgres`,TURNSTILE_SITE_KEY:'site',TURNSTILE_SECRET:'turnstile-secret'}
+ env={SUPABASE_URL:SUPABASE,SUPABASE_PUBLISHABLE_KEY:'publishable',SUPABASE_SECRET_KEY:'secret',DATABASE_URL:`postgres://postgres:postgres@${server.getServerConn()}/postgres`,TURNSTILE_SITE_KEY:'site',TURNSTILE_SECRET:'turnstile-secret',RESEND_API_KEY:'re_test',EMAIL_FROM:'Guardium Inventory <inventory@example.test>'}
  vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
   const url=input instanceof Request?input.url:String(input)
   if(url.startsWith(SUPABASE+'/auth/v1/user')){
@@ -66,19 +71,30 @@ beforeAll(async()=>{
    if(!claims.sub||claims.sub===S.rejected)return Response.json({code:401,msg:'invalid JWT'},{status:401})
    return Response.json({id:claims.sub,aud:'authenticated',role:'authenticated',app_metadata:claims.app_metadata,user_metadata:{},created_at:'2026-11-30T00:00:00Z'})
   }
+  const admin=url.match(/\/auth\/v1\/admin\/users\/([0-9a-f-]{36})(?:\/factors\/([^/?]+))?/)
+  if(url.startsWith(SUPABASE)&&admin){
+   const method=init?.method??(input instanceof Request?input.method:'GET')
+   if(method==='DELETE'&&admin[2]){deletedFactors.push(admin[2]);return Response.json({id:admin[2]})}
+   return Response.json({id:admin[1],aud:'authenticated',role:'authenticated',email:admin[1]+'@example.test',app_metadata:{},user_metadata:{},factors:factors[admin[1]]??[],created_at:'2026-11-30T00:00:00Z'})
+  }
+  if(url==='https://api.resend.com/emails'){
+   if(!mailOk)return Response.json({message:'unavailable'},{status:500})
+   mail.push(JSON.parse(String(init?.body)))
+   return Response.json({id:'email-'+mail.length})
+  }
   if(url.startsWith('https://challenges.cloudflare.com/turnstile/'))return Response.json({success:turnstileOk,hostname:'staff.guardiumsecurity.com'})
   return realFetch(input as RequestInfo,init)
  })
 },30000)
 afterAll(async()=>{vi.unstubAllGlobals();await server?.stop();await db?.close()})
-beforeEach(()=>{turnstileOk=true})
+beforeEach(()=>{turnstileOk=true;mail=[];mailOk=true;deletedFactors=[]})
 
 describe('authentication and session rules',()=>{
  test('rejects missing, rejected, pre-MFA and unfinished-setup sessions',async()=>{
   expect(await api('me')).toMatchObject({status:404})// no /api/me route: staff routes live under /api/staff
   expect(await api('staff/me')).toMatchObject({status:401,body:{error:'Sign in first'}})
   expect(await api('staff/me',{as:S.rejected})).toMatchObject({status:401,body:{error:'Sign in again'}})
-  expect(await api('staff/me',{as:token(S.manager,{aal:'aal1'})})).toMatchObject({status:403,body:{error:'Complete MFA first'}})
+  expect(await api('staff/me',{as:token(S.manager,{session:'unverified'})})).toMatchObject({status:403,body:{error:'Enter the sign-in code we emailed you',code:'email_code_required'}})
   const temporary={guardium_temporary_password_until:new Date(Date.now()+3600000).toISOString()}
   expect(await api('staff/me',{as:token(S.manager,{app_metadata:temporary})})).toMatchObject({status:403,body:{error:'Finish temporary password setup first'}})
  })
@@ -94,6 +110,83 @@ describe('authentication and session rules',()=>{
   expect(res.headers.get('x-content-type-options')).toBe('nosniff')
   expect(res.headers.get('x-frame-options')).toBe('DENY')
   expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+ })
+})
+
+describe('emailed sign-in codes',()=>{
+ const codeIn=(text:string)=>text.match(/\b(\d{6})\b/)![1]
+ const wrong=(code:string)=>String((Number(code)+1)%1000000).padStart(6,'0')
+ beforeEach(async()=>{await q(`delete from inventory.audit where action in ('staff.sign_in_code_sent','staff.password_changed')`)})
+ test('an unverified session reaches no staff route until its emailed code is verified',async()=>{
+  const as=token(S.issuer,{session:'code-happy'})
+  for(const path of ['staff/me','staff/records'])expect(await api(path,{as})).toMatchObject({status:403,body:{code:'email_code_required'}})
+  factors[S.issuer]=[{id:'00000000-0000-4000-8000-0000000f0001',factor_type:'totp',status:'verified'}]
+  const sent=await api('session/email-code',{as,body:{}})
+  expect(sent).toMatchObject({status:200,body:{sentTo:'1••••@example.test',expiresInSeconds:600,resendAfterSeconds:60}})
+  expect(mail).toHaveLength(1)
+  expect(mail[0].to).toEqual([S.issuer+'@example.test'])
+  const code=codeIn(mail[0].text)
+  expect(JSON.stringify(sent.body)).not.toContain(code)
+  expect(await api('session/email-code/verify',{as,body:{code:wrong(code)}})).toMatchObject({status:400,body:{code:'code_wrong'}})
+  expect(await api('session/email-code/verify',{as,body:{code:'12345'}})).toMatchObject({status:400,body:{error:'Enter the 6-digit code from the email.'}})
+  expect(await api('session/email-code/verify',{as,body:{code}})).toMatchObject({status:200,body:{ok:true}})
+  expect(deletedFactors).toEqual(['00000000-0000-4000-8000-0000000f0001'])
+  delete factors[S.issuer]
+  expect(await api('staff/me',{as})).toMatchObject({status:200,body:{id:S.issuer}})
+  // A used code is gone.
+  expect(await api('session/email-code/verify',{as,body:{code}})).toMatchObject({status:400,body:{code:'code_expired'}})
+  const rows=await q(`select action from inventory.audit where actor=$1 and action like 'staff.sign_in%' order by id`,[S.issuer])
+  expect(rows.map(r=>r.action)).toEqual(expect.arrayContaining(['staff.sign_in_code_sent','staff.sign_in_code_rejected','staff.sign_in_verified']))
+ })
+ test('a code works only for the session it was sent to',async()=>{
+  await api('session/email-code',{as:token(S.approver,{session:'code-a'}),body:{}})
+  const code=codeIn(mail[0].text)
+  expect(await api('session/email-code/verify',{as:token(S.approver,{session:'code-b'}),body:{code}})).toMatchObject({status:400,body:{code:'code_expired'}})
+  expect(await api('staff/me',{as:token(S.approver,{session:'code-b'})})).toMatchObject({status:403,body:{code:'email_code_required'}})
+ })
+ test('five wrong codes lock the code; expired codes are refused',async()=>{
+  const as=token(S.supervisor,{session:'code-lock'})
+  await api('session/email-code',{as,body:{}})
+  const code=codeIn(mail[0].text)
+  for(let i=0;i<4;i++)expect(await api('session/email-code/verify',{as,body:{code:wrong(code)}})).toMatchObject({body:{code:'code_wrong'}})
+  expect(await api('session/email-code/verify',{as,body:{code:wrong(code)}})).toMatchObject({status:400,body:{code:'code_locked'}})
+  expect(await api('session/email-code/verify',{as,body:{code}})).toMatchObject({status:400,body:{code:'code_locked'}})
+  const late=token(S.supervisor,{session:'code-late'})
+  await api('session/email-code',{as:late,body:{}})
+  await q(`update inventory.sign_in_codes set expires_at=now()-interval '1 second' where session_id='code-late'`)
+  expect(await api('session/email-code/verify',{as:late,body:{code:codeIn(mail[1].text)}})).toMatchObject({status:400,body:{code:'code_expired'}})
+ })
+ test('resends wait a minute, sends are capped per hour, and mail failures record nothing',async()=>{
+  const as=token(S.exporter,{session:'code-resend'})
+  expect(await api('session/email-code',{as,body:{}})).toMatchObject({status:200})
+  expect(await api('session/email-code',{as,body:{}})).toMatchObject({status:429,body:{error:'Wait a minute before asking for another code.'}})
+  for(let i=0;i<4;i++)expect(await api('session/email-code',{as:token(S.exporter,{session:'code-cap-'+i}),body:{}})).toMatchObject({status:200})
+  expect(await api('session/email-code',{as:token(S.exporter,{session:'code-cap-x'}),body:{}})).toMatchObject({status:429})
+  expect(mail).toHaveLength(5)
+  mailOk=false
+  expect(await api('session/email-code',{as:token(S.gps,{session:'code-fail'}),body:{}})).toMatchObject({status:503})
+  expect(await q(`select * from inventory.sign_in_codes where session_id='code-fail'`)).toEqual([])
+  expect(await api('session/email-code',{as:token(S.gps,{session:'code-off'}),body:{},env:{RESEND_API_KEY:undefined}})).toMatchObject({status:503})
+ })
+ test('code routes refuse disabled staff and unfinished setup',async()=>{
+  expect(await api('session/email-code',{as:token(S.disabled,{session:'code-x'}),body:{}})).toMatchObject({status:403})
+  expect(await api('session/email-code',{as:token(S.revoked,{session:'code-y'}),body:{}})).toMatchObject({status:403})
+  const temporary={guardium_temporary_password_until:new Date(Date.now()+3600000).toISOString()}
+  expect(await api('session/email-code',{as:token(S.issuer,{session:'code-z',app_metadata:temporary}),body:{}})).toMatchObject({status:403,body:{error:'Finish temporary password setup first'}})
+  expect(mail).toEqual([])
+ })
+ test('signing out ends the verified session',async()=>{
+  const as=token(S.gps,{session:'code-out'})
+  await api('session/email-code',{as,body:{}})
+  await api('session/email-code/verify',{as,body:{code:codeIn(mail[0].text)}})
+  expect(await api('staff/me',{as})).toMatchObject({status:200})
+  expect(await api('sign-out',{as,body:{}})).toMatchObject({status:200})
+  expect(await api('staff/me',{as})).toMatchObject({status:403,body:{code:'email_code_required'}})
+ })
+ test('a password change emails a notice, at most three an hour',async()=>{
+  for(let i=0;i<4;i++)expect(await api('staff/password-changed',{as:S.manager,body:{}})).toMatchObject({status:200})
+  expect(mail).toHaveLength(3)
+  expect(mail[0]).toMatchObject({to:[S.manager+'@example.test'],subject:'Your Guardium Inventory password was changed'})
  })
 })
 

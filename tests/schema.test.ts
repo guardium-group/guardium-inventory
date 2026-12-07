@@ -8,7 +8,7 @@ test('the dashboard setup protects all tables and allows the restricted Worker t
   await db.exec('create role anon; create role authenticated;')
   const setup=await readFile(new URL('../supabase/initial-setup.sql',import.meta.url),'utf8')
   const result=await db.exec(setup)
-  expect(result.at(-1)?.rows[0]).toMatchObject({uniform_skus:30,staff_accounts:0,rls_tables:8})
+  expect(result.at(-1)?.rows[0]).toMatchObject({uniform_skus:30,staff_accounts:0,rls_tables:10})
   await db.exec('set role guardium_worker')
   await db.query('insert into inventory.records(kind,data) values ($1,$2)', ['manufacturer', JSON.stringify({name:'Synthetic'})])
   await db.query('select * from inventory.expiry')

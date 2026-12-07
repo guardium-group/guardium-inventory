@@ -11,10 +11,11 @@ The 1 December 2026 redesign and hardening pass is local only. Nothing in it has
 | UI logic | `tests/inventory.test.ts`: low stock, request progress, employee matching, holdings and label lookup |
 | End-to-end flows | `tests/browser-walkthrough.mjs`, run at desktop and phone sizes. See below. |
 | Responsive layout, touch and roles | `tests/browser-devices.mjs`, on 9 screen sizes from 320 to 1920 px. See below. |
-| Onboarding and offline sync | `tests/browser-smoke.mjs`: temporary password → personal password → MFA, and an offline site check that syncs |
+| Onboarding and offline sync | `tests/browser-smoke.mjs`: temporary password → personal password → emailed code → dashboard, password checks and the show-password button, and an offline site check that syncs |
 
 The Worker API tests cover:
-- **Authentication:** missing, rejected, pre-MFA and unfinished-setup sessions are refused, as are disabled and revoked staff.
+- **Authentication:** missing, rejected, unverified (no emailed code yet) and unfinished-setup sessions are refused, as are disabled and revoked staff.
+- **Emailed sign-in codes:** a code reaches only the account's Auth email and is never in a response; it works only for the session it was sent to; 5 wrong tries lock it; it expires after 10 minutes; resends wait 60 seconds and are capped at 5 an hour; a failed email records nothing; signing out ends the verified session; old authenticator factors are removed on verification.
 - **Headers:** every API response carries the security headers.
 - **Permissions:** permission denials, record filtering by role and site, and GPS removal.
 - **Request flow:** public form and Turnstile → approval → partial and complete handover.
@@ -57,17 +58,25 @@ The device suite checks, on every size:
    - approval refuses an employee whose end date has passed (HTTP 409).
 4. **Service worker cache `guardium-shell-v2`.** Installed devices replace the old shell on their next online visit.
 
+## Emailed sign-in codes (7 December 2026)
+
+Authenticator-app MFA was replaced with a 6-digit code emailed by the Worker, for every account including superadmins, on every sign-in. Supabase Auth has no email second factor, so the Worker issues the codes and records verified sessions in `inventory.verified_sessions`.
+
+- **Accepted risk:** password reset and the sign-in code both go to the same mailbox. Anyone who controls a staff mailbox can take over that account, admins included. The owner accepted this on 7 December 2026. Mitigations: a "password was changed" email after every change, codes bound to one session with a 10-minute life and 5 tries, and every send, rejection and verification in the audit log.
+- **Deploy order:** apply `supabase/migrations/202612070001_email_sign_in_codes.sql` → set the `RESEND_API_KEY` and `EMAIL_FROM` Worker secrets → deploy. Deploying first breaks every sign-in.
+- After deploying, every signed-in device is asked for a code once, because existing sessions aren't in `verified_sessions` yet.
+
 ## Still to verify on staging, with real services and synthetic data
 
 These can't be tested locally. They need the real Supabase project, Cloudflare and email.
 
 - [ ] Deploy the build to a staging environment with its own Supabase project, synthetic data and a Turnstile test widget. Update `connect-src` for that project.
-- [ ] Sign in as a new staff member: temporary password → personal password → authenticator MFA → dashboard.
-- [ ] Reset a password by email: delivery through Resend, then the `/recover` link.
-- [ ] Recover lost MFA from Settings → Staff accounts. The old session must stop working.
+- [ ] Sign in as a new staff member: temporary password → personal password → emailed 6-digit code → dashboard. Check the code email arrives within a minute, isn't marked as spam, and contains no links.
+- [ ] Reset a password by email: delivery through Resend, then the `/recover` link → emailed code → new password. Confirm the "password was changed" notice arrives.
+- [ ] Sign out everywhere from Settings → Staff accounts. The old session must stop working.
 - [ ] Submit a genuine Turnstile request on `/request`. Confirm the rate limit returns 429 after 8 requests in a minute.
 - [ ] Issue the same SKU from two devices at the same moment. Exactly one succeeds and stock never goes negative. PGlite is a single session, so real row-lock contention can only be tested on real Postgres.
-- [ ] Confirm the security headers are present and that browser devtools show no CSP violations during sign-in, Turnstile, the MFA QR code and label printing.
+- [ ] Confirm the security headers are present and that browser devtools show no CSP violations during sign-in, Turnstile, the emailed-code step and label printing.
 - [ ] Install the PWA on a target Android phone and an iPhone. Check the icon, offline reload, a site check saved offline and synced later, and photo label scanning.
 - [ ] Restore a backup to an isolated database, re-apply retention, then set `RETENTION_ENABLED=true` (as described in `SETUP.md`).
 - [ ] Pilot with an inventory manager and a field supervisor before introducing real employee data.

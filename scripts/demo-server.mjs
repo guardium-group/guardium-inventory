@@ -21,7 +21,7 @@ const stockDelta = (kind, q) => {
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
 
-class Fault extends Error { constructor(message, status = 400) { super(message); this.status = status } }
+class Fault extends Error { constructor(message, status = 400, code) { super(message); this.status = status; this.code = code } }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const bad = (path, msg = 'Invalid input') => { throw new Fault(`${path}: ${msg}`, 400) }
 const v = {
@@ -63,7 +63,7 @@ const emailFor = (role) => `${role}@demo.example`
 function freshState(role) {
   const data = buildDataset()
   const accounts = Object.keys(roles).map((r) => ({ ...staffFor(r), email: emailFor(r), active: true, auth_after: 0 }))
-  return { ...data, accounts, role, commands: new Map(), audit: [], holds: {}, tokens: new Map() }
+  return { ...data, accounts, role, commands: new Map(), audit: [], holds: {}, tokens: new Map(), requireCode: false, verified: new Set() }
 }
 
 /** Minimal parser for Cloudflare `_headers` files: path patterns (with *) followed by indented `Name: value` lines. */
@@ -158,6 +158,19 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   // Staff routes
   const staffRoute = (method, pattern, fn) => route(method, pattern, (ctx) => fn(ctx, ctx.staff))
   staffRoute('GET', '/api/staff/me', (c, s) => publicStaff(s))
+  // ---- Emailed sign-in code (mock: nothing is emailed; the code is always 123456) ----
+  staffRoute('POST', '/api/session/email-code', (c, s) => {
+    const email = state.accounts.find((a) => a.id === s.id)?.email || ''
+    return { sentTo: email[0] + '\u2022\u2022\u2022\u2022' + email.slice(email.indexOf('@')), expiresInSeconds: 600, resendAfterSeconds: 60 }
+  })
+  staffRoute('POST', '/api/session/email-code/verify', ({ body }, s) => {
+    if (!/^\d{6}$/.test(String(body?.code ?? ''))) throw new Fault('Enter the 6-digit code from the email.')
+    if (body.code !== '123456') throw new Fault('That code didn\u2019t match. Check the newest email and try again.', 400, 'code_wrong')
+    state.verified.add(s.id)
+    return { ok: true }
+  })
+  route('POST', '/api/sign-out', () => ({ ok: true }))
+  staffRoute('POST', '/api/staff/password-changed', () => ({ ok: true }))
   staffRoute('GET', '/api/staff/accounts', (c, s) => {
     if (!s.superadmin) throw new Fault('Superadmin access is required', 403)
     return [...state.accounts].sort((a, b) => a.email.localeCompare(b.email))
@@ -526,6 +539,8 @@ location.replace('/');</script>`
         const r = url.searchParams.get('role') || 'manager'
         if (!roles[r]) { res.writeHead(400); return res.end('Unknown role') }
         state.role = r
+        state.requireCode = url.searchParams.get('code') === '1'
+        state.verified.clear()
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
         return res.end(demoPage(r))
       }
@@ -538,11 +553,13 @@ location.replace('/');</script>`
           throw new Fault('Endpoint not found', 404)
         }
         const ctx = { params: h.re.exec(path).slice(1), body: undefined, staff: undefined, host: req.headers.host ? 'http://' + req.headers.host : origin }
-        if (path.startsWith('/api/staff/')) {
+        if (path.startsWith('/api/staff/') || path.startsWith('/api/session/')) {
           const m = /^Bearer (\S+)$/i.exec(req.headers.authorization || '')
           if (!m) throw new Fault('Sign in first', 401)
           const acc = staffRow(m[1])
           if (!acc || !acc.active) throw new Fault('Staff access is unavailable', 403)
+          // /__demo?code=1 makes staff routes wait for the emailed sign-in code step (the demo code is 123456).
+          if (path.startsWith('/api/staff/') && state.requireCode && !state.verified.has(acc.id)) throw new Fault('Enter the sign-in code we emailed you', 403, 'email_code_required')
           ctx.staff = publicStaff(acc)
         }
         if (req.method === 'POST') ctx.body = await readBody(req)
@@ -562,7 +579,7 @@ location.replace('/');</script>`
       res.writeHead(200, { ...headers, 'Content-Type': types[ext] || 'application/octet-stream' })
       res.end(await readFile(file))
     } catch (e) {
-      if (e instanceof Fault) return send(res, e.status, { error: e.message })
+      if (e instanceof Fault) return send(res, e.status, e.code ? { error: e.message, code: e.code } : { error: e.message })
       console.error(e)
       send(res, 500, { error: 'Operation could not be completed' })
     }
