@@ -11,7 +11,8 @@ The 1 December 2026 redesign and hardening pass is local only. Nothing in it has
 | UI logic | `tests/inventory.test.ts`: low stock, request progress, employee matching, holdings and label lookup |
 | End-to-end flows | `tests/browser-walkthrough.mjs`, run at desktop and phone sizes. See below. |
 | Responsive layout, touch and roles | `tests/browser-devices.mjs`, on 9 screen sizes from 320 to 1920 px. See below. |
-| Onboarding and offline sync | `tests/browser-smoke.mjs`: temporary password → personal password → MFA, and an offline site check that syncs |
+| Onboarding and offline sync | `tests/browser-smoke.mjs`: temporary password → personal password → MFA, and an offline site check that syncs. Also checks a mismatched new password is stopped before anything is sent, password fields clear after a submit, the show-password button, and an authenticator code typed with a space |
+| Sign-in input rules | `tests/auth-input.test.ts`: emails trimmed and lower-cased, new passwords 12+ characters and at most 72 bytes, codes digits only, auth errors shown in fixed wording that doesn't reveal whether an account exists |
 
 The Worker API tests cover:
 - **Authentication:** missing, rejected, pre-MFA and unfinished-setup sessions are refused, as are disabled and revoked staff.
@@ -63,7 +64,7 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 
 - [ ] Deploy the build to a staging environment with its own Supabase project, synthetic data and a Turnstile test widget. Update `connect-src` for that project.
 - [ ] Sign in as a new staff member: temporary password → personal password → authenticator MFA → dashboard.
-- [ ] Reset a password by email: delivery through Resend, then the `/recover` link.
+- [ ] Reset a password by email: delivery through Resend, then the `/recover` link → authenticator code → new password twice.
 - [ ] Recover lost MFA from Settings → Staff accounts. The old session must stop working.
 - [ ] Submit a genuine Turnstile request on `/request`. Confirm the rate limit returns 429 after 8 requests in a minute.
 - [ ] Issue the same SKU from two devices at the same moment. Exactly one succeeds and stock never goes negative. PGlite is a single session, so real row-lock contention can only be tested on real Postgres.

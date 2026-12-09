@@ -1,5 +1,6 @@
-import {useId,type ComponentProps,type ReactNode} from 'react'
+import {useEffect,useId,useState,type ComponentProps,type ReactNode} from 'react'
 import {cn} from '../../ui'
+import {Icon} from '../icons'
 import {Eyebrow,FitHeading,Mark,Wordmark} from './brand'
 
 /** Splits "Staff sign-in" into lead words + the last word, which gets the red Mark. */
@@ -46,6 +47,23 @@ export function PublicField({label,required,hint,className,...props}:ComponentPr
  return <div className={cn('block',className)}>
   <div className="flex items-baseline gap-1"><label htmlFor={id} className="text-[14px] font-semibold">{label}</label>{required&&<span className="text-[14px] font-semibold text-guardium" aria-hidden="true">*</span>}</div>
   <input id={id} required={required} aria-describedby={hint?hintId:undefined} {...props} className="mt-1.5 block h-12 w-full rounded-lg border border-line-strong bg-white px-3.5 text-[16px] placeholder:text-stone-400"/>
+  {hint&&<span id={hintId} className="mt-1 block text-[12.5px] text-muted">{hint}</span>}
+ </div>
+}
+
+/** PublicField for passwords, with an eye button that shows or hides what's typed. Hides again when the field is cleared. */
+export function PasswordField({label,required,hint,className,value,...props}:Omit<ComponentProps<'input'>,'type'>&{label:string;hint?:ReactNode}){
+ const id=useId(),hintId=useId(),[shown,setShown]=useState(false)
+ useEffect(()=>{if(!value)setShown(false)},[value])
+ return <div className={cn('block',className)}>
+  <div className="flex items-baseline gap-1"><label htmlFor={id} className="text-[14px] font-semibold">{label}</label>{required&&<span className="text-[14px] font-semibold text-guardium" aria-hidden="true">*</span>}</div>
+  <div className="relative mt-1.5">
+   <input id={id} type={shown?'text':'password'} required={required} value={value} aria-describedby={hint?hintId:undefined} autoCapitalize="none" autoCorrect="off" spellCheck={false} {...props} className="block h-12 w-full rounded-lg border border-line-strong bg-white pl-3.5 pr-12 text-[16px] placeholder:text-stone-400"/>
+   {/* A toggle button: the name stays "Show password" and aria-pressed carries the state. Mouse-down keeps focus (and the caret) in the field. */}
+   <button type="button" aria-label="Show password" aria-pressed={shown} aria-controls={id} title={shown?'Hide password':'Show password'} onMouseDown={e=>e.preventDefault()} onClick={()=>setShown(v=>!v)} className="absolute inset-y-0 right-0 flex w-12 cursor-pointer items-center justify-center rounded-r-lg text-muted hover:text-ink">
+    <Icon name={shown?'eyeoff':'eye'} className="size-5"/>
+   </button>
+  </div>
   {hint&&<span id={hintId} className="mt-1 block text-[12.5px] text-muted">{hint}</span>}
  </div>
 }

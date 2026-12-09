@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {authClient,request,type Config,type Staff,type Send} from './api'
+import {ApiError,authClient,request,type Config,type Staff,type Send} from './api'
+import {authErrorMessage} from './lib/auth-input'
 import {firstSignInState} from './password-state'
 import { Login } from './login'
 import { Workspace } from './workspace'
@@ -28,14 +29,16 @@ function App(){
    const claims=JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))
    const setup=firstSignInState(claims.app_metadata)
    if(setup!=='ready'){setStaff(undefined);setPhase(setup==='password'?'set-password':'temporary-expired');return}
-   if(location.pathname==='/recover'){setPhase('recover');return}
    const {data}=await auth.auth.mfa.getAuthenticatorAssuranceLevel()
    if((data?.currentLevel||claims.aal)!=='aal2'){setStaff(undefined);setPhase('mfa');return}
+   // A password-reset link reaches this form only after the authenticator code, so a mailbox alone can't change
+   // the password (Supabase also requires aal2 to change the password of an account with an authenticator).
+   if(location.pathname==='/recover'){setPhase('recover');return}
    setToken(session.access_token);setEmail(session.user.email)
    try{const s=await request<Staff>('staff/me',undefined,session.access_token);await local('staff:'+session.user.id,s);setStaff(s)}
    catch(e){if(navigator.onLine)throw e;setStaff(await local<Staff>('staff:'+session.user.id))}
    setPhase('staff')
-  }catch(e){setError((e as Error).message);setPhase('signin')}
+  }catch(e){setError(e instanceof ApiError?e.message:authErrorMessage(e));setPhase('signin')}
  }
  useEffect(()=>{if(!auth)return;void refresh();const {data:{subscription}}=auth.auth.onAuthStateChange(()=>setTimeout(()=>void refresh(),0));return()=>subscription.unsubscribe()},[auth])
  if(location.pathname==='/request')return <PublicRequest config={config}/>
