@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 
 const root=resolve('dist/client')
-const sent=[], checks=[], passwordChanges=[]
+const sent=[], checks=[], passwordChanges=[], verified=[]
 const site='00000000-0000-4000-8000-000000000002', staffId='00000000-0000-4000-8000-000000000003'
 const id='00000000-0000-4000-8000-000000000001'
 const server=createServer(async(req,res)=>{
@@ -103,14 +103,31 @@ try{
   const path=new URL(r.request().url()).pathname
   if(path.endsWith('/token'))return r.fulfill({json:mockPassword})
   if(path.endsWith('/challenge'))return r.fulfill({json:{id:'challenge-test',expires_at:now+60}})
-  if(path.endsWith('/verify'))return r.fulfill({json:session})
+  if(path.endsWith('/verify')){verified.push(r.request().postDataJSON());return r.fulfill({json:session})}
   if(path.endsWith('/factors')&&r.request().method()==='POST')return r.fulfill({json:{id:'factor-test',type:'totp',totp:{qr_code:'<svg></svg>',secret:'TEST',uri:'otpauth://totp/Synthetic'}}})
   return r.fulfill({json:user})
  })
  await newStaff.goto('http://127.0.0.1:'+server.address().port+'/')
  await newStaff.getByRole('heading',{name:'Set your password'}).waitFor()
  assert.equal(await newStaff.getByRole('heading',{name:'Overview',level:1}).count(),0)
+ // A mismatched new password is caught in the browser before anything is sent, and fields are cleared.
  await newStaff.getByLabel('Temporary password',{exact:true}).fill('G9!Synthetic-Temporary-1')
+ await newStaff.getByLabel('New password',{exact:true}).fill('Synthetic-Chosen-Password-1!')
+ await newStaff.getByLabel('Confirm new password',{exact:true}).fill('Synthetic-Chosen-Password-2!')
+ await newStaff.getByRole('button',{name:'Save password',exact:true}).click()
+ await newStaff.getByRole('alert').getByText('The new passwords do not match.').waitFor()
+ assert.equal(passwordChanges.length,0)
+ assert.equal(await newStaff.getByLabel('New password',{exact:true}).inputValue(),'','password fields are cleared after a submit')
+ // The eye button reveals and hides what was typed.
+ const temporaryField=newStaff.getByLabel('Temporary password',{exact:true})
+ await temporaryField.fill('G9!Synthetic-Temporary-1')
+ const reveal=newStaff.getByRole('button',{name:'Show password'}).first()
+ assert.equal(await temporaryField.getAttribute('type'),'password')
+ await reveal.click()
+ assert.equal(await temporaryField.getAttribute('type'),'text')
+ assert.equal(await reveal.getAttribute('aria-pressed'),'true')
+ await reveal.click()
+ assert.equal(await temporaryField.getAttribute('type'),'password')
  await newStaff.getByLabel('New password',{exact:true}).fill('Synthetic-Chosen-Password-1!')
  await newStaff.getByLabel('Confirm new password',{exact:true}).fill('Synthetic-Chosen-Password-1!')
  await newStaff.getByRole('button',{name:'Save password',exact:true}).click()
@@ -119,9 +136,10 @@ try{
  assert.equal(passwordChanges.length,1)
  assert.equal(passwordChanges[0].password,'Synthetic-Chosen-Password-1!')
  await newStaff.getByRole('button',{name:'Set up authenticator',exact:true}).click()
- await newStaff.getByLabel('Authenticator code',{exact:true}).fill('123456')
+ await newStaff.getByLabel('Authenticator code',{exact:true}).fill('123 456')// spaces as authenticator apps show it
  await newStaff.getByRole('button',{name:'Verify',exact:true}).click()
  await newStaff.getByRole('heading',{name:'Overview',level:1}).waitFor()
+ assert.equal(verified[0]?.code,'123456','the authenticator code is sent as 6 digits')
  await onboarding.close()
  console.log('Chromium smoke passed: uniform request, offline site check, and password setup → MFA → dashboard with stubbed services.')
 }finally{
