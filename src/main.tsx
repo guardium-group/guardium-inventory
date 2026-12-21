@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ApiError,authClient,request,type Config,type Staff,type Send} from './api'
 import {authErrorMessage} from './lib/auth-input'
-import {firstSignInState} from './password-state'
+import {firstSignInState,signedInWithPassword} from './password-state'
 import { Login } from './login'
 import { Workspace } from './workspace'
 import { PublicRequest } from './public-request'
@@ -34,8 +34,9 @@ function App(){
    const claims=JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))
    const setup=firstSignInState(claims.app_metadata)
    if(setup!=='ready'){setStaff(undefined);setPhase(setup==='password'?'set-password':'temporary-expired');return}
-   // A password-reset link opens a session; it only sets a new password, then signs out so the person signs in again.
-   if(location.pathname==='/recover'){setStaff(undefined);setPhase('recover');return}
+   // A password-reset link opens a session that may only set a new password, then signs out so the person signs in
+   // again. Any session not started by typing a password is held at that form, even away from /recover.
+   if(location.pathname==='/recover'||!signedInWithPassword(claims.amr)){setStaff(undefined);setPhase('recover');return}
    setToken(session.access_token);setEmail(session.user.email)
    try{const s=await request<Staff>('staff/me',undefined,session.access_token);await local('staff:'+session.user.id,s);setStaff(s)}
    catch(e){if(navigator.onLine)throw e;setStaff(await local<Staff>('staff:'+session.user.id))}

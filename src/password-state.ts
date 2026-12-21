@@ -9,6 +9,10 @@ export function firstSignInState(metadata:unknown,now=Date.now()):PasswordSetupS
  if(expiry==null)return 'ready'
  return typeof expiry==='string'&&Date.parse(expiry)>now?'password':'expired'
 }
+/** True when the session came from typing a password. A reset-link session doesn't, so it may only set a new password. */
+export function signedInWithPassword(amr:unknown){
+ return Array.isArray(amr)&&amr.some(entry=>entry==='password'||(entry&&typeof entry==='object'&&(entry as {method?:unknown}).method==='password'))
+}
 /** Staff sign in with email and password only (no authenticator app); the session must have finished first-sign-in setup. */
 export function staffSessionAllowed(metadata:unknown){
  return firstSignInState(metadata)==='ready'

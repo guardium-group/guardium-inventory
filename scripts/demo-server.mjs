@@ -53,7 +53,7 @@ const schemas = {
 const base64url = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url')
 function makeJwt(sub, email) {
   const now = Math.floor(Date.now() / 1000)
-  return `${base64url({ alg: 'none', typ: 'JWT' })}.${base64url({ sub, aud: 'authenticated', role: 'authenticated', email, aal: 'aal1', amr: [], iat: now, exp: now + 30 * 86400, app_metadata: {}, user_metadata: {} })}.AA`
+  return `${base64url({ alg: 'none', typ: 'JWT' })}.${base64url({ sub, aud: 'authenticated', role: 'authenticated', email, aal: 'aal1', amr: [{ method: 'password', timestamp: now }], iat: now, exp: now + 30 * 86400, app_metadata: {}, user_metadata: {} })}.AA`
 }
 function decodeSub(token) {
   try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub } catch { return undefined }

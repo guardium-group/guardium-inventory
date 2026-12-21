@@ -68,7 +68,7 @@ try{
  const jwt=(value)=>Buffer.from(JSON.stringify(value)).toString('base64url')
  const now=Math.floor(Date.now()/1000)
  const user={id:staffId,email:'synthetic@example.test',aud:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-11-30T12:00:00Z'}
- const session={access_token:jwt({alg:'HS256',typ:'JWT'})+'.'+jwt({sub:staffId,aal:'aal1',exp:now+3600,amr:[]})+'.AA',refresh_token:'synthetic',expires_at:now+3600,expires_in:3600,token_type:'bearer',user}
+ const session={access_token:jwt({alg:'HS256',typ:'JWT'})+'.'+jwt({sub:staffId,aal:'aal1',exp:now+3600,amr:[{method:'password',timestamp:now}]})+'.AA',refresh_token:'synthetic',expires_at:now+3600,expires_in:3600,token_type:'bearer',user}
  await staffPage.addInitScript(({session})=>{
   if(!localStorage.getItem('sb-example-auth-token'))localStorage.setItem('sb-example-auth-token',JSON.stringify(session))
  },{session})
@@ -133,7 +133,18 @@ try{
  assert.equal(passwordChanges.length,1)
  assert.equal(passwordChanges[0].password,'Synthetic-Chosen-Password-1!')
  await onboarding.close()
- console.log('Chromium smoke passed: uniform request, offline site check, and password setup → dashboard with stubbed services.')
+ // A reset-link session (not started by typing a password) never reaches the dashboard, even away from /recover.
+ const resetLink=await browser.newContext()
+ const linkPage=await resetLink.newPage()
+ const linkSession={...session,access_token:jwt({alg:'HS256',typ:'JWT'})+'.'+jwt({sub:staffId,aal:'aal1',exp:now+3600,app_metadata:{},amr:[{method:'otp',timestamp:now}]})+'.AA'}
+ await linkPage.addInitScript(({linkSession})=>localStorage.setItem('sb-example-auth-token',JSON.stringify(linkSession)),{linkSession})
+ await linkPage.route('https://example.supabase.co/**',r=>r.fulfill({json:user}))
+ await linkPage.goto('http://127.0.0.1:'+server.address().port+'/')
+ await linkPage.getByRole('heading',{name:'Set your password'}).waitFor()
+ assert.equal(await linkPage.getByLabel('New password',{exact:true}).count(),1)
+ assert.equal(await linkPage.getByRole('heading',{name:'Overview',level:1}).count(),0)
+ await resetLink.close()
+ console.log('Chromium smoke passed: uniform request, offline site check, and password setup → dashboard, and a reset-link session held at the new-password form, with stubbed services.')
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

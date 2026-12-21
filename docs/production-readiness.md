@@ -69,7 +69,7 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 
 - [ ] Deploy the build to a staging environment with its own Supabase project, synthetic data and a Turnstile test widget. Update `connect-src` for that project.
 - [ ] Sign in as a new staff member: temporary password → personal password → dashboard.
-- [ ] Reset a password by email: delivery through Resend, then the `/recover` link → new password twice → signed out → sign in with the new password. Another device signed in to that account must be signed out. Try it on an account that once had an authenticator, after running `scripts/remove-authenticators.ps1`.
+- [ ] Reset a password by email: delivery through Resend, then the `/recover` link → new password twice → signed out → sign in with the new password. Other devices signed in to that account must be signed out once their current access token expires (up to the JWT lifetime, about an hour). Opening a reset link and then going to `/` without saving must still show the new-password form, not the dashboard. Try it on an account that once had an authenticator, after running `scripts/remove-authenticators.ps1`.
 - [ ] Submit a genuine Turnstile request on `/request`. Confirm the rate limit returns 429 after 8 requests in a minute.
 - [ ] Issue the same SKU from two devices at the same moment. Exactly one succeeds and stock never goes negative. PGlite is a single session, so real row-lock contention can only be tested on real Postgres.
 - [ ] Confirm the security headers are present and that browser devtools show no CSP violations during sign-in, Turnstile and label printing.
