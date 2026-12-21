@@ -53,7 +53,7 @@ const schemas = {
 const base64url = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url')
 function makeJwt(sub, email) {
   const now = Math.floor(Date.now() / 1000)
-  return `${base64url({ alg: 'none', typ: 'JWT' })}.${base64url({ sub, aud: 'authenticated', role: 'authenticated', email, aal: 'aal2', amr: [], iat: now, exp: now + 30 * 86400, app_metadata: {}, user_metadata: {} })}.AA`
+  return `${base64url({ alg: 'none', typ: 'JWT' })}.${base64url({ sub, aud: 'authenticated', role: 'authenticated', email, aal: 'aal1', amr: [], iat: now, exp: now + 30 * 86400, app_metadata: {}, user_metadata: {} })}.AA`
 }
 function decodeSub(token) {
   try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub } catch { return undefined }
@@ -191,16 +191,6 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     if (!t || t.superadmin) throw new Fault('Select an active staff account', 409)
     audit(s, 'staff.temporary_password_reissued', id)
     return { temporaryPassword: randomBytes(9).toString('base64url'), expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() }
-  })
-  staffRoute('POST', '/api/staff/accounts/:id/recover-mfa', ({ params, body }, s) => {
-    if (!s.superadmin) throw new Fault('Superadmin access is required', 403)
-    const id = v.uuid(params[0], 'id')
-    if (id === s.id) throw new Fault('Use the Supabase recovery procedure for the superadmin account', 403)
-    if (!body || body.identityVerified !== true) bad('identityVerified', 'Invalid input')
-    const t = state.accounts.find((a) => a.id === id && a.active)
-    if (!t || t.superadmin) throw new Fault('This staff account cannot be recovered here', 409)
-    audit(s, 'staff.mfa_recovery_completed', id)
-    return { ok: true }
   })
   staffRoute('GET', '/api/staff/records', (c, s) => {
     const kinds = Object.entries(permissions).filter(([k, p]) => can(s, p)
@@ -473,7 +463,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   const userFor = (sub) => {
     const acc = state.accounts.find((a) => a.id === sub) || state.accounts.find((a) => a.id === roles[state.role].id)
     const t = '2026-01-01T00:00:00Z'
-    return { id: acc.id, aud: 'authenticated', role: 'authenticated', email: acc.email, email_confirmed_at: t, phone: '', confirmed_at: t, last_sign_in_at: t, app_metadata: {}, user_metadata: {}, identities: [], factors: [{ id: '00000000-0000-4000-8000-00000000f001', friendly_name: 'Demo authenticator', factor_type: 'totp', status: 'verified', created_at: t, updated_at: t }], created_at: t, updated_at: t, is_anonymous: false }
+    return { id: acc.id, aud: 'authenticated', role: 'authenticated', email: acc.email, email_confirmed_at: t, phone: '', confirmed_at: t, last_sign_in_at: t, app_metadata: {}, user_metadata: {}, identities: [], factors: [], created_at: t, updated_at: t, is_anonymous: false }
   }
   const sessionFor = (sub) => {
     const user = userFor(sub)
@@ -519,7 +509,6 @@ location.replace('/');</script>`
         }
         if (path === '/auth/v1/logout') { res.writeHead(204); return res.end() }
         if (path === '/auth/v1/user') return send(res, 200, userFor(sub))
-        if (path.startsWith('/auth/v1/factors')) return send(res, 200, {})
         return send(res, 200, {})
       }
       if (path === '/__demo') {

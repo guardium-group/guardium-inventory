@@ -9,6 +9,7 @@ export function firstSignInState(metadata:unknown,now=Date.now()):PasswordSetupS
  if(expiry==null)return 'ready'
  return typeof expiry==='string'&&Date.parse(expiry)>now?'password':'expired'
 }
-export function staffSessionAllowed(aal:unknown,metadata:unknown){
- return aal==='aal2'&&firstSignInState(metadata)==='ready'
+/** Staff sign in with email and password only (no authenticator app); the session must have finished first-sign-in setup. */
+export function staffSessionAllowed(metadata:unknown){
+ return firstSignInState(metadata)==='ready'
 }

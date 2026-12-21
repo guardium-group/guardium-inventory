@@ -186,7 +186,7 @@ try{
  await p.route('https://challenges.cloudflare.com/**',block)
  await p.goto(demo.url+'/request')
  await p.evaluate(()=>navigator.serviceWorker.ready)
- const cached=await p.evaluate(async()=>(await (await caches.open('guardium-shell-v2')).keys()).map(r=>new URL(r.url).pathname))
+ const cached=await p.evaluate(async()=>(await (await caches.open('guardium-shell-v3')).keys()).map(r=>new URL(r.url).pathname))
  for(const font of ['archivo-latin-wght','mulish-latin-wght','ibm-plex-mono-latin-400','ibm-plex-mono-latin-500'])assert.ok(cached.some(u=>u.includes(font)&&u.endsWith('.woff2')),'precached '+font)
  assert.ok(!cached.some(u=>u.includes('latin-ext')||u.includes('cyrillic')),'only Latin font subsets are precached')
  for(const file of ['/brand/g-mark.png','/brand/guardium-wordmark.png','/brand/signin-photo.webp','/brand/request-photo.webp','/icon-192.png'])assert.ok(cached.includes(file),'precached '+file)
@@ -198,8 +198,8 @@ try{
  await offline.close()
  console.log('✓ offline: brand fonts (Latin only), logo, photos and icons precached; /request renders offline with brand type')
 
- // Password reset (/recover): the new password must be 12+ characters and entered twice. Demo sessions are already
- // past the authenticator step, so the form shows straight away.
+ // Password reset (/recover): the reset link opens a session and goes straight to the new-password form (no
+ // authenticator). The new password must be 12+ characters and entered twice; saving signs out so the person signs in again.
  demo.reset()
  const rc=await browser.newContext({viewport:{width:1280,height:800}})
  const r=await rc.newPage()
@@ -218,8 +218,15 @@ try{
  await r.getByRole('alert').getByText('The new passwords do not match.').waitFor()
  const box=await r.getByRole('button',{name:'Show password'}).first().boundingBox()
  assert.ok(box&&box.width>=44&&box.height>=44,'show-password button is at least 44px')
+ await r.getByLabel('New password',{exact:true}).fill('Synthetic-Recovered-1!')
+ await r.getByLabel('Confirm new password',{exact:true}).fill('Synthetic-Recovered-1!')
+ await r.getByRole('button',{name:'Save password',exact:true}).click()
+ await r.getByRole('heading',{name:'Staff sign-in'}).waitFor()
+ await r.getByText('Password changed. Sign in with your new password.').waitFor()
+ assert.equal(new URL(r.url()).pathname,'/','the reset link leaves /recover after saving')
+ assert.equal(await r.getByLabel('Authenticator code').count(),0)
  await rc.close()
- console.log('✓ password reset: short and mismatched new passwords are caught; show-password button is 44px')
+ console.log('✓ password reset: no authenticator step; short and mismatched passwords are caught; saving signs out to sign-in; show-password button is 44px')
 }finally{
  await browser.close()
  demo.server.close()

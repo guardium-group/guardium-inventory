@@ -1,4 +1,4 @@
-const cacheName = 'guardium-shell-v2'
+const cacheName = 'guardium-shell-v3'
 const brandFiles = ['/brand/g-mark.png', '/brand/guardium-wordmark.png', '/brand/signin-photo.webp', '/brand/request-photo.webp']
 const iconFiles = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon-32.png']
 self.addEventListener('install', event => event.waitUntil(caches.open(cacheName).then(async cache => {

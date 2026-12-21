@@ -20,9 +20,6 @@ export function checkNewPassword(password:string,confirm:string):string|null{
  return null
 }
 
-/** Keeps digits only, so "123 456" or a pasted "123-456" becomes "123456". */
-export const normalizeOtp=(raw:string)=>raw.replace(/\D/g,'').slice(0,6)
-
 type AuthLikeError={message?:string;code?:string;status?:number;name?:string}
 /** Fixed wording for Supabase Auth and network errors, so raw server text never reaches the page. */
 export function authErrorMessage(error:unknown):string{
