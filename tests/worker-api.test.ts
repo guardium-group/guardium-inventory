@@ -14,8 +14,8 @@ const R={loc:id(2,1),siteA:id(2,2),siteB:id(2,3),shirt:id(2,4),boots:id(2,5),jor
 const now=()=>Math.floor(Date.now()/1000)
 const b64=(v:unknown)=>Buffer.from(JSON.stringify(v)).toString('base64url')
 /** Unsigned HS256 token; getClaims trusts it only after the (stubbed) Auth server accepts it. */
-function token(sub:string,{aal='aal2',app_metadata={} as Record<string,unknown>,iat=now()}={}){
- return b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub,aud:'authenticated',role:'authenticated',aal,iat,exp:iat+3600,app_metadata,amr:[{method:'totp',timestamp:iat}],session_id:'s-'+sub})+'.c2ln'
+function token(sub:string,{aal='aal1',app_metadata={} as Record<string,unknown>,iat=now()}={}){
+ return b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub,aud:'authenticated',role:'authenticated',aal,iat,exp:iat+3600,app_metadata,amr:[{method:'password',timestamp:iat}],session_id:'s-'+sub})+'.c2ln'
 }
 let turnstileOk=true
 let db:PGlite,server:PGLiteSocketServer,env:Record<string,unknown>
@@ -74,11 +74,11 @@ afterAll(async()=>{vi.unstubAllGlobals();await server?.stop();await db?.close()}
 beforeEach(()=>{turnstileOk=true})
 
 describe('authentication and session rules',()=>{
- test('rejects missing, rejected, pre-MFA and unfinished-setup sessions',async()=>{
+ test('rejects missing, rejected and unfinished-setup sessions; a password-only session is enough',async()=>{
   expect(await api('me')).toMatchObject({status:404})// no /api/me route: staff routes live under /api/staff
   expect(await api('staff/me')).toMatchObject({status:401,body:{error:'Sign in first'}})
   expect(await api('staff/me',{as:S.rejected})).toMatchObject({status:401,body:{error:'Sign in again'}})
-  expect(await api('staff/me',{as:token(S.manager,{aal:'aal1'})})).toMatchObject({status:403,body:{error:'Complete MFA first'}})
+  expect(await api('staff/me',{as:token(S.manager,{aal:'aal1'})})).toMatchObject({status:200,body:{id:S.manager}})
   const temporary={guardium_temporary_password_until:new Date(Date.now()+3600000).toISOString()}
   expect(await api('staff/me',{as:token(S.manager,{app_metadata:temporary})})).toMatchObject({status:403,body:{error:'Finish temporary password setup first'}})
  })

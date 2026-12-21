@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest'
-import {authErrorMessage,checkNewPassword,normalizeEmail,normalizeOtp} from '../src/lib/auth-input'
+import {authErrorMessage,checkNewPassword,normalizeEmail} from '../src/lib/auth-input'
 
 test('emails are trimmed, lower-cased and bounded',()=>{
  expect(normalizeEmail('  Parth@GuardiumGroup.com ')).toEqual({email:'parth@guardiumgroup.com'})
@@ -14,12 +14,6 @@ test('new passwords need 12 characters, at most 72 bytes, and a matching confirm
  expect(checkNewPassword('é'.repeat(40),'é'.repeat(40))).toBe('That password is too long. Use a shorter one.')// 40 characters, 80 bytes
  expect(checkNewPassword('Chosen-long-password-1','Chosen-long-password-2')).toBe('The new passwords do not match.')
  expect(checkNewPassword('  spaces kept as typed  ','  spaces kept as typed  ')).toBeNull()
-})
-
-test('sign-in codes keep digits only',()=>{
- expect(normalizeOtp('123 456')).toBe('123456')
- expect(normalizeOtp('123-4567')).toBe('123456')
- expect(normalizeOtp('abc')).toBe('')
 })
 
 test('auth errors become fixed wording that does not reveal whether an account exists',()=>{

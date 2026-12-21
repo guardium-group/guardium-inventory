@@ -20,7 +20,7 @@ The token names match the website.
 
 **Primary is night, not red.** Each view has at most one filled night pill button, such as Approve, Record issue or Add item.
 - Inside the app, red always means a problem: the Out and Declined badges, and errors.
-- The only red button style is the outline used for Decline, Cancel remainder and Reset authenticators.
+- The only red button style is the outline used for Decline and Cancel remainder.
 
 **Status badges** use a dot and a text label on a tinted pill, never colour alone. Tones:
 

@@ -121,7 +121,7 @@ app.use('/api/staff/*',async(c,next)=>{
  const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false}})
  const {data,error}=await client.auth.getClaims(token)
  if(error||!data?.claims.sub)throw new Fault('Sign in again',401)
- if(!staffSessionAllowed(data.claims.aal,data.claims.app_metadata))throw new Fault(firstSignInState(data.claims.app_metadata)==='ready'?'Complete MFA first':'Finish temporary password setup first',403)
+ if(!staffSessionAllowed(data.claims.app_metadata))throw new Fault('Finish temporary password setup first',403)
  const [s]=await c.var.db.execute<Staff>(sql`select id,superadmin,permissions,sites from inventory.staff where id=${data.claims.sub} and active and auth_after<=${data.claims.iat||0}`)
  if(!s)throw new Fault('Staff access is unavailable',403)
  c.set('staff',s);await next()
@@ -166,30 +166,6 @@ app.post('/api/staff/accounts/:id/temporary-password',async c=>{
   return issued
  })
  return c.json({temporaryPassword:replacement.password,expiresAt:replacement.metadata.guardium_temporary_password_until})
-})
-
-app.post('/api/staff/accounts/:id/recover-mfa',async c=>{
- const s=c.var.staff
- if(!s.superadmin)throw new Fault('Superadmin access is required',403)
- const id=uuid.parse(c.req.param('id'))
- if(id===s.id)throw new Fault('Use the Supabase recovery procedure for the superadmin account',403)
- z.object({identityVerified:z.literal(true)}).parse(await c.req.json())
- const [target]=await c.var.db.execute<{superadmin:boolean}>(sql`select superadmin from inventory.staff where id=${id} and active`)
- if(!target||target.superadmin)throw new Fault('This staff account cannot be recovered here',409)
- const client=createClient(c.env.SUPABASE_URL,c.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false}})
- const listed=await client.auth.admin.mfa.listFactors({userId:id})
- if(listed.error)throw new Fault('Could not list this account’s authenticators',409)
- await c.var.db.transaction(async tx=>{
-  await tx.execute(sql`update inventory.staff set auth_after=floor(extract(epoch from now()))::int+1 where id=${id}`)
-  await tx.execute(sql`delete from inventory.push_subscriptions where staff_id=${id}`)
-  await audit(tx,s,'staff.mfa_recovery_started',id)
- })
- for(const factor of listed.data.factors){
-  const result=await client.auth.admin.mfa.deleteFactor({userId:id,id:factor.id})
-  if(result.error)throw new Fault('Recovery is incomplete. Retry before asking staff to sign in.',409)
- }
- await audit(c.var.db,s,'staff.mfa_recovery_completed',id)
- return c.json({ok:true})
 })
 
 app.get('/api/staff/records',async c=>{
