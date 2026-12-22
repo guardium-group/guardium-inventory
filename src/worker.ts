@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
-import { describeAccess,describeChange,type Access } from './lib/activity'
+import { describeAccess,describeChange,recordLabel,type Access } from './lib/activity'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
@@ -229,7 +229,46 @@ async function updateBalance(tx:Tx,item:string,at:string,a:number,i:number){
 }
 const movement=z.object({id:uuid,item:uuid,location:uuid,destination:uuid.optional(),employee:uuid.optional(),request:uuid.optional(),order:uuid.optional(),asset:uuid.optional(),kind:z.enum(movementKinds),quantity:qty,reason:short,condition:blank.optional(),signature:short.optional(),terms:uuid.optional(),accepted:z.boolean().optional()})
 app.get('/api/staff/stock',async c=>{need(c.var.staff,'inventory','issue','purchasing','sites');return c.json(await c.var.db.execute(sql`select * from inventory.stock`))})
-app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select * from inventory.movements order by created_at desc limit 500`))})
+app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select m.*, s.name actor_name from inventory.movements m left join inventory.staff s on s.id=m.actor order by m.created_at desc limit 500`))})
+const activityTypes={records:['%.save','item.barcode_add'],stock:['stock.%','count.post'],requests:['request.%'],orders:['order.%'],access:['staff.%'],exports:['export.%','import.%'],retention:['retention.%'],labels:['labels.%'],notifications:['notifications.%'],checks:['site.check']}
+const activityQuery=z.object({person:z.union([uuid,z.enum(['public','system'])]).optional(),type:z.enum(Object.keys(activityTypes) as [keyof typeof activityTypes,...(keyof typeof activityTypes)[]]).optional(),record:uuid.optional(),q:z.string().max(100).optional(),from:z.iso.datetime({offset:true}).optional(),to:z.iso.datetime({offset:true}).optional(),before:z.string().regex(/^\d{1,18}$/).optional(),limit:z.coerce.number().int().min(1).max(200).default(50)})
+const uuidText='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+// The record an entry labels: a stock entry's item, else the record itself, else (old entries, holds) a movement's item. Only ever matches against labels, never employee or request data.
+function activityFilter(p:z.infer<typeof activityQuery>,admin:boolean){
+ const w=[sql`true`],pat=(x:string)=>x.includes('%')?sql`a.action like ${x}`:sql`a.action=${x}`
+ if(p.person==='public')w.push(sql`a.actor is null and a.action='request.submitted'`)
+ else if(p.person==='system')w.push(sql`a.actor is null and a.action='retention.run'`)
+ else if(p.person)w.push(sql`a.actor=${p.person}`)
+ if(p.type)w.push(sql`(${sql.join(activityTypes[p.type].map(pat),sql` or `)})`)
+ if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
+ if(p.q){const x=p.q.toLowerCase(),has=(e:ReturnType<typeof sql>)=>sql`strpos(lower(${e}),${x})>0`
+  const hit=[has(sql`s.name`),has(sql`case t.kind when 'item' then concat_ws(' ',t.data->>'name',t.data->>'sku',t.data->>'size') when 'location' then concat_ws(' ',t.data->>'name',t.data->>'code') when 'asset' then t.data->>'tag' when 'request' then 'R-'||upper(right(replace(t.id::text,'-',''),4)) when 'order' then 'PO-'||upper(right(replace(t.id::text,'-',''),4)) end`)]
+  if(admin)hit.push(has(sql`s.email`))
+  w.push(sql`(${sql.join(hit,sql` or `)})`)}
+ if(p.from)w.push(sql`a.created_at>=${p.from}::timestamptz`)
+ if(p.to)w.push(sql`a.created_at<${p.to}::timestamptz`)
+ if(p.before)w.push(sql`a.id<${p.before}::bigint`)
+ return sql.join(w,sql` and `)
+}
+app.get('/api/staff/activity',async c=>{
+ const s=c.var.staff,db=c.var.db,p=activityQuery.parse(c.req.query()),admin=can(s,'admin')
+ if(!admin){
+  const [r]=p.record&&can(s,'inventory')?await db.execute<{kind:string}>(sql`select kind from inventory.records where id=${p.record}`):[]
+  if(!r||!['item','location','asset'].includes(r.kind))throw new Fault('Permission required',403)
+ }
+ type A={id:string;created_at:string;removable_from:string;actor:string|null;actor_name:string|null;actor_email:string|null;action:string;record:string|null;details:any;hold:boolean;mitem:string|null;tid:string|null;tkind:string|null;tdata:Record<string,unknown>|null}
+ const rows=await db.execute<A>(sql`select a.id::text id,a.created_at,a.created_at+interval '1 year' removable_from,a.actor,s.name actor_name,s.email actor_email,a.action,a.record,a.details,a.hold,m.item mitem,t.id tid,t.kind tkind,t.data tdata
+  from inventory.audit a left join inventory.staff s on s.id=a.actor left join inventory.movements m on m.id=a.record
+  left join inventory.records t on t.id=case when a.action like 'stock.%' then coalesce(case when a.details->>'item'~*${uuidText} then (a.details->>'item')::uuid end,m.item) when m.id is not null then m.item else a.record end
+  where ${activityFilter(p,admin)} order by a.id desc limit ${p.limit}`)
+ const entries=rows.map(r=>{
+  const stock=r.action.startsWith('stock.'),item=stock?(typeof r.details?.item==='string'&&new RegExp(uuidText,'i').test(r.details.item)?r.details.item:r.mitem):null
+  const record=r.tid?{id:r.tid,kind:r.tkind,label:recordLabel(r.tkind,r.tid,r.tdata)}:item||r.record?{id:(item??r.record) as string,kind:null,label:recordLabel(null,'',null)}:null
+  const actor=r.actor?{id:r.actor,name:r.actor_name,...(admin&&{email:r.actor_email})}:{kind:r.action==='request.submitted'?'public':'system'}
+  return {id:r.id,at:new Date(r.created_at).toISOString(),actor,action:r.action,record,details:r.details,hold:r.hold,removableFrom:new Date(r.removable_from).toISOString()}
+ })
+ return c.json({entries,next:entries.length===p.limit?entries[entries.length-1].id:null})
+})
 // What each employee currently holds, over the full history: issued minus returned, lost and damaged.
 app.get('/api/staff/holdings',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select employee,item,sum(case when kind='issue' then quantity else -quantity end)::int quantity,min(created_at) filter (where kind='issue') since from inventory.movements where employee is not null and kind in ('issue','return','lost','damaged') group by employee,item having sum(case when kind='issue' then quantity else -quantity end)>0 order by employee,item`))})
 app.post('/api/staff/movements',async c=>{

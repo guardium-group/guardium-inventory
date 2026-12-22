@@ -383,3 +383,153 @@ describe('activity log: every write',()=>{
   expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
  })
 })
+
+describe('activity endpoint',()=>{
+ const tag=crypto.randomUUID().slice(0,6)
+ const widget={name:'Zorbo '+tag,sku:'ZB-'+tag,size:'XL',manufacturer:'',category:'uniform',threshold:1,requestable:false,serialized:false}
+ const names={manager:'Max Manager '+tag,issuer:'Ivy Issuer '+tag}
+ let item='',movement='',removed=uuid()
+ const list=async(params='',as=S.manager)=>api('staff/activity'+(params?'?'+params:''),{as})
+ const ids=(r:{body:{entries:{id:string}[]}})=>r.body.entries.map(e=>e.id)
+ const actions=(r:{body:{entries:{action:string}[]}})=>[...new Set(r.body.entries.map(e=>e.action))]
+ beforeAll(async()=>{
+  await q('update inventory.staff set name=$1 where id=$2',[names.manager,S.manager])
+  await q('update inventory.staff set name=$1 where id=$2',[names.issuer,S.issuer])
+  item=(await api('staff/records/item',{as:S.manager,body:{data:widget}})).body.id
+  await q('insert into inventory.stock values($1,$2,5,0)',[item,R.loc])
+  movement=issue({item}).id
+  expect((await api('staff/movements',{as:S.issuer,body:{...issue({item}),id:movement}})).status).toBe(200)
+  await api('staff/records/employee',{as:S.manager,body:{id:R.jordan,data:{name:'Jordan Avery',phone:'780-555-0142',number:'T1042',group:'Mobile guards',ended:null}}})
+  await q(`insert into inventory.audit(actor,action,record) values($1,'item.save',$2)`,[S.manager,removed])
+  await q(`insert into inventory.audit(actor,action,record) values($1,'stock.issue',$2)`,[S.issuer,movement])
+  await q(`insert into inventory.audit(actor,action) values(null,'retention.run')`)
+  await q(`insert into inventory.audit(actor,action,record,details) values(null,'request.submitted',$1,null)`,[uuid()])
+ },30000)
+ test('newest first, with the actor, record label and the day it can be removed',async()=>{
+  const res=await list('person='+S.manager)
+  expect(res.status).toBe(200)
+  const nums=ids(res).map(Number)
+  expect(nums).toEqual([...nums].sort((a,b)=>b-a))
+  const save=res.body.entries.find((e:any)=>e.action==='item.save'&&e.record?.id===item)
+  expect(save).toMatchObject({actor:{id:S.manager,name:names.manager,email:S.manager+'@example.test'},record:{kind:'item',label:`Zorbo ${tag} · XL`},hold:false,details:{created:true}})
+  const at=new Date(save.at);at.setUTCFullYear(at.getUTCFullYear()+1)
+  expect(save.removableFrom).toBe(at.toISOString())
+ })
+ test('paging with before repeats nothing and covers the same entries',async()=>{
+  const all=ids(await list('person='+S.manager+'&limit=200'))
+  expect(all.length).toBeGreaterThan(2)
+  const seen:string[]=[]
+  let before='',pages=0
+  for(;;){
+   const page=await list('person='+S.manager+'&limit=2'+(before?'&before='+before:''))
+   expect(page.status).toBe(200)
+   seen.push(...ids(page));pages++
+   if(page.body.next===null)break
+   expect(page.body.next).toBe(ids(page).at(-1))
+   before=page.body.next
+  }
+  expect(new Set(seen).size).toBe(seen.length)
+  expect(seen).toEqual(all)
+  expect(pages).toBeGreaterThan(1)
+ })
+ test('entries are ordered by id even when created_at disagrees',async()=>{
+  const [first]=await q<{id:string}>(`insert into inventory.audit(actor,action,created_at) values($1,'labels.order_test','2031-01-02T00:00:00Z') returning id::text`,[S.gps])
+  const [second]=await q<{id:string}>(`insert into inventory.audit(actor,action,created_at) values($1,'labels.order_test','2031-01-01T00:00:00Z') returning id::text`,[S.gps])
+  expect(ids(await list('type=labels&person='+S.gps))).toEqual([second.id,first.id])
+ })
+ test('each type returns only its own actions',async()=>{
+  const want:Record<string,RegExp>={records:/^(.+\.save|item\.barcode_add)$/,stock:/^(stock\..+|count\.post)$/,requests:/^request\./,orders:/^order\./,access:/^staff\./,exports:/^(export|import)\./,retention:/^retention\./,labels:/^labels\./,notifications:/^notifications\./,checks:/^site\.check$/}
+  for(const [type,re] of Object.entries(want)){
+   const res=await list('type='+type+'&limit=200')
+   expect(res.status).toBe(200)
+   for(const a of actions(res))expect(a,type).toMatch(re)
+  }
+  expect(actions(await list('type=records&limit=200'))).toContain('item.save')
+  expect(actions(await list('type=stock&limit=200'))).toContain('stock.issue')
+  expect(actions(await list('type=requests&limit=200'))).toContain('request.submitted')
+  expect(actions(await list('type=retention&limit=200'))).toContain('retention.run')
+ })
+ test('person filters by staff member, the public and the system',async()=>{
+  const mine=await list('person='+S.issuer+'&limit=200')
+  expect(mine.body.entries.length).toBeGreaterThan(0)
+  for(const e of mine.body.entries)expect(e.actor.id).toBe(S.issuer)
+  const pub=await list('person=public&limit=200')
+  expect(pub.body.entries.length).toBeGreaterThan(0)
+  for(const e of pub.body.entries)expect(e).toMatchObject({action:'request.submitted',actor:{kind:'public'}})
+  const sys=await list('person=system&limit=200')
+  expect(sys.body.entries.length).toBeGreaterThan(0)
+  for(const e of sys.body.entries)expect(e).toMatchObject({action:'retention.run',actor:{kind:'system'}})
+ })
+ test('record returns the item\'s saves and its stock entries, old and new',async()=>{
+  const res=await list('record='+item)
+  expect(actions(res).sort()).toEqual(['item.save','stock.issue'])
+  const stock=res.body.entries.filter((e:any)=>e.action==='stock.issue')
+  expect(stock).toHaveLength(2)
+  expect(stock.map((e:any)=>e.details===null)).toContain(true)
+  for(const e of stock)expect(e.record).toMatchObject({id:item,kind:'item',label:`Zorbo ${tag} · XL`})
+  expect((await list('record='+R.loc)).body.entries.some((e:any)=>e.action==='stock.issue')).toBe(true)
+ })
+ test('q matches record labels and staff names, never employee data',async()=>{
+  expect((await list('q=jordan')).body.entries).toEqual([])
+  expect((await list('q=avery')).body.entries).toEqual([])
+  const byName=await list('q='+encodeURIComponent(names.issuer.toUpperCase()))
+  expect(byName.body.entries.length).toBeGreaterThan(0)
+  for(const e of byName.body.entries)expect(e.actor.id).toBe(S.issuer)
+  const bySku=await list('q=zb-'+tag.toUpperCase())
+  expect(bySku.body.entries.length).toBeGreaterThan(0)
+  for(const e of bySku.body.entries)expect(e.record.id).toBe(item)
+  expect((await list('q=100%25')).body.entries).toEqual([])
+  const byEmail=await list('q='+S.issuer)
+  expect(byEmail.body.entries.length).toBeGreaterThan(0)
+  expect((await list('q='+S.issuer+'&record='+item,S.issuer)).body.entries).toEqual([])
+ })
+ test('employees get a short label without their name; removed records say so',async()=>{
+  const res=await list('record='+R.jordan)
+  expect(res.body.entries.length).toBeGreaterThan(0)
+  expect(res.body.entries[0].record).toMatchObject({id:R.jordan,kind:'employee'})
+  expect(res.body.entries[0].record.label).toMatch(/^Employee E-[0-9A-F]{4}$/)
+  expect(JSON.stringify(res.body)).not.toMatch(/jordan|avery/i)
+  const gone=await list('record='+removed)
+  expect(gone.body.entries[0].record).toEqual({id:removed,kind:null,label:'Removed record'})
+  expect((await list('person=system')).body.entries[0].record).toBeNull()
+ })
+ test('only admins and inventory staff looking at one stock record may read it',async()=>{
+  expect((await list('',S.issuer)).status).toBe(403)
+  expect((await list('record='+R.jordan,S.issuer)).status).toBe(403)
+  expect((await list('record='+uuid(),S.issuer)).status).toBe(403)
+  expect((await list('',S.approver)).status).toBe(403)
+  expect((await list('record='+item,S.approver)).status).toBe(403)
+  expect((await api('staff/activity')).status).toBe(401)
+  const ok=await list('record='+item,S.issuer)
+  expect(ok.status).toBe(200)
+  expect(ok.body.entries.length).toBeGreaterThan(0)
+  for(const e of ok.body.entries){
+   expect(Object.keys(e.actor).sort()).toEqual(['id','name'])
+   expect(e.actor).not.toHaveProperty('email')
+  }
+  expect((await list('record='+R.loc,S.issuer)).status).toBe(200)
+  const manager=await list('record='+item)
+  expect(manager.status).toBe(200)
+  expect(manager.body.entries[0].actor.email).toContain('@example.test')
+ })
+ test('bad parameters give 400 and unknown ones are ignored',async()=>{
+  for(const bad of ['person=nobody','type=bogus','record=not-a-uuid','q='+'x'.repeat(101),'from=yesterday','to=2026-01-01','before=abc','before=-1','limit=0','limit=201','limit=abc'])
+   expect(await list(bad),bad).toMatchObject({status:400})
+  expect((await list('colour=red&from=2020-01-01T00:00:00Z&to=2999-01-01T00:00:00.000%2B00:00&limit=3')).status).toBe(200)
+  expect((await list('from=2999-01-01T00:00:00Z')).body).toEqual({entries:[],next:null})
+ })
+ test('movements show who made them',async()=>{
+  const res=await api('staff/movements',{as:S.issuer})
+  expect(res.status).toBe(200)
+  expect(res.body.find((m:any)=>m.id===movement)).toMatchObject({actor:S.issuer,actor_name:names.issuer})
+ })
+ test('an audit export carries the details, and formulas in them stay inert',async()=>{
+  const [e]=await q<{id:string}>(`insert into inventory.audit(actor,action,details) values($1,'labels.export_test',$2) returning id::text`,[S.manager,JSON.stringify({note:'=HYPERLINK("http://x")'})])
+  const out=await api('staff/export',{as:S.manager,body:{kind:'audit',expiryOnly:false,includeGps:false}})
+  expect(out.status).toBe(200)
+  const line=out.body.csv.split('\r\n').find((l:string)=>l.startsWith(`"${e.id}","audit"`))
+  expect(line).toContain('""details"":{""note"":""=HYPERLINK(\\""http://x\\"")""}')
+  expect(line).toMatch(/,"\{/)
+  expect(out.body.csv).not.toMatch(/(^|,)"=HYPERLINK/m)
+ })
+})

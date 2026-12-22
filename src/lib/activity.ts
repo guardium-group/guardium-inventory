@@ -1,3 +1,4 @@
+import {shortId} from './inventory'
 // What changed in a record or staff account, for the activity log. Values only for stock records (spec §3.3).
 export type Change={field:string;before?:unknown;after?:unknown;added?:unknown[];removed?:unknown[]}
 export type Access={active:boolean;permissions:string[];sites:string[];name:string|null}
@@ -26,4 +27,19 @@ export function describeAccess(before:Access|null,after:Access):Change[]{
  }
  if((before?.name??null)!==after.name)out.push({field:'name'})
  return out
+}
+
+// How an entry names the record it touched. Employees and requests never show their data (spec §3.3).
+export function recordLabel(kind:string|null,id:string,data:Record<string,unknown>|null):string{
+ const d=data??{},text=(v:unknown)=>typeof v==='string'?v:''
+ if(kind==='item')return text(d.name)+(text(d.size)?' · '+text(d.size):'')
+ if(kind==='location')return text(d.name)+(text(d.code)?' ('+text(d.code)+')':'')
+ if(kind==='asset')return text(d.tag)
+ if(kind==='request')return shortId('R',id)
+ if(kind==='order')return shortId('PO',id)
+ if(kind==='employee')return 'Employee '+shortId('E',id)
+ if(kind==='manufacturer'||kind==='reason'||kind==='supplier'||kind==='site')return text(d.name)
+ if(kind==='terms')return 'Terms of issue'
+ if(kind==='check')return 'Site check'
+ return 'Removed record'
 }

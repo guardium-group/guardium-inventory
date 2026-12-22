@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {describeAccess,describeChange} from '../src/lib/activity'
+import {describeAccess,describeChange,recordLabel} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('shows before and after for item fields that changed, and nothing else',()=>{
@@ -53,5 +53,33 @@ describe('describeAccess',()=>{
  })
  test('reordered permissions are not a change',()=>{
   expect(describeAccess({...base,permissions:['a','b']},{...base,permissions:['b','a']})).toEqual([])
+ })
+})
+
+describe('recordLabel',()=>{
+ const id='00000000-0000-4000-8000-00000000ab12'
+ test('items show name and size, locations name and code, assets the tag',()=>{
+  expect(recordLabel('item',id,{name:'Shirt',size:'M'})).toBe('Shirt · M')
+  expect(recordLabel('item',id,{name:'Pen',size:''})).toBe('Pen')
+  expect(recordLabel('location',id,{name:'Main room',code:'A1'})).toBe('Main room (A1)')
+  expect(recordLabel('location',id,{name:'Main room'})).toBe('Main room')
+  expect(recordLabel('asset',id,{tag:'LAP-007'})).toBe('LAP-007')
+ })
+ test('requests and orders use their short id',()=>{
+  expect(recordLabel('request',id,{name:'Jordan Avery'})).toBe('R-AB12')
+  expect(recordLabel('order',id,{})).toBe('PO-AB12')
+ })
+ test('employees never show a name',()=>{
+  const label=recordLabel('employee',id,{name:'Jordan Avery'})
+  expect(label).toBe('Employee E-AB12')
+  expect(label).not.toContain('Jordan')
+ })
+ test('named kinds show the name',()=>{
+  for(const kind of ['manufacturer','reason','supplier','site'])expect(recordLabel(kind,id,{name:'Acme'})).toBe('Acme')
+ })
+ test('terms, checks and removed records have fixed labels',()=>{
+  expect(recordLabel('terms',id,{body:'x'})).toBe('Terms of issue')
+  expect(recordLabel('check',id,{site:'x'})).toBe('Site check')
+  expect(recordLabel(null,id,null)).toBe('Removed record')
  })
 })
