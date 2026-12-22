@@ -146,13 +146,17 @@ describe('describeDetails',()=>{
 })
 
 describe('edmontonDayStart',()=>{
- test('winter is UTC-7',()=>{expect(edmontonDayStart('2026-12-22')).toBe('2026-12-22T00:00:00-07:00')})
- test('summer is UTC-6',()=>{expect(edmontonDayStart('2026-07-01')).toBe('2026-07-01T00:00:00-06:00')})
- test('the offset follows the date across daylight saving',()=>{
+ // The offset comes from the runtime's time-zone data. Alberta has kept UTC−6 all year since 1 November 2026 (tzdata 2026c),
+ // so older runtimes still say UTC−7 for later winters. Dates from November 2026 on are checked by what they mean, not by a fixed offset.
+ const edmonton=(iso:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Edmonton',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso))
+ test('before November 2026: UTC-7 in winter, UTC-6 in summer, switching on the change day',()=>{
+  expect(edmontonDayStart('2025-12-22')).toBe('2025-12-22T00:00:00-07:00')
   expect(edmontonDayStart('2026-03-08')).toBe('2026-03-08T00:00:00-07:00')
   expect(edmontonDayStart('2026-03-09')).toBe('2026-03-09T00:00:00-06:00')
-  expect(edmontonDayStart('2026-11-01')).toBe('2026-11-01T00:00:00-06:00')
-  expect(edmontonDayStart('2026-11-02')).toBe('2026-11-02T00:00:00-07:00')
+  expect(edmontonDayStart('2026-07-01')).toBe('2026-07-01T00:00:00-06:00')
+ })
+ test('every result is midnight in Edmonton on that date, under old and new offset rules',()=>{
+  for(const d of ['2025-11-02','2026-03-08','2026-11-01','2026-11-02','2026-12-22','2027-03-14','2027-07-01'])expect(edmonton(edmontonDayStart(d)),d).toBe(d+', 00:00')
  })
  test('dayAfter rolls over months and years',()=>{
   expect(dayAfter('2026-12-31')).toBe('2027-01-01')

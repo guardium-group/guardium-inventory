@@ -92,12 +92,12 @@ export function describeDetails(details:unknown,label?:(id:unknown)=>string|unde
 const zone='America/Edmonton'
 /** The day after a YYYY-MM-DD date. */
 export const dayAfter=(date:string)=>{const [y,m,d]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10)}
-/** Midnight at the start of a YYYY-MM-DD day in Edmonton, as ISO with that date's UTC offset (−07:00 or −06:00). */
+/** Midnight at the start of a YYYY-MM-DD day in Edmonton, as ISO with that date's UTC offset from the runtime's time-zone data (Alberta has kept −06:00 all year since November 2026). */
 export function edmontonDayStart(date:string):string{
  const [y,m,d]=date.split('-').map(Number)
  // Local midnight is always on the same side of the 2 a.m. change as UTC midnight of that date.
  const part=new Intl.DateTimeFormat('en-CA',{timeZone:zone,timeZoneName:'longOffset'}).formatToParts(new Date(Date.UTC(y,m-1,d))).find(p=>p.type==='timeZoneName')!.value
- const [,sign,hh,mm='00']=/GMT([+−-])(\d{1,2})(?::(\d{2}))?/.exec(part)??[,'-','7']
+ const [,sign,hh,mm='00']=/GMT([+−-])(\d{1,2})(?::(\d{2}))?/.exec(part)??[,'-','6']
  return `${date}T00:00:00${sign==='+'?'+':'-'}${hh.padStart(2,'0')}:${mm}`
 }
 
