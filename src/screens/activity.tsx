@@ -6,7 +6,7 @@ import {buttonClass,cn} from '../ui'
 import {Icon,type IconName} from '../components/icons'
 import {Sheet,SheetSection} from '../components/ui/sheet'
 import {Alert,Avatar,EmptyState,FilterSelect,KeyValue,PageHeader,Panel,SearchInput,SkeletonRows} from '../components/ui/kit'
-import {actionLabel,changesOf,dayAfter,describeDetails,edmontonDayStart,fieldLabel} from '../lib/activity'
+import {actionLabel,changesOf,dayAfter,describeDetails,edmontonDayStart,fieldLabel,recordLabel} from '../lib/activity'
 import {formatDate,formatDateTime,formatTime} from '../lib/inventory'
 
 type Actor={id:string;name:string|null;email?:string}|{kind:'public'|'system'}
@@ -28,7 +28,7 @@ export function Activity({params}:{params:URLSearchParams}){
  const serial=useRef(0)
  const open=entries.find(e=>e.id===openId)
 
- useEffect(()=>{setText(q)},[q])
+ useEffect(()=>{setText(t=>t.trim()===q?t:q)},[q])
  useEffect(()=>{if(text===q)return;const t=setTimeout(()=>set({q:text.trim()||undefined}),300);return()=>clearTimeout(t)})
  useEffect(()=>{
   if(!staff.superadmin)return
@@ -87,7 +87,7 @@ export function Activity({params}:{params:URLSearchParams}){
   finally{setHolding(false)}
  }
  const retention=can(staff,'retention')&&can(staff,'admin')
- const chipLabel=record?(entries[0]?.record?.label||'one record'):''
+ const chipLabel=record?(()=>{const r=rows.find(x=>x.id===record);return(r&&recordLabel(r.kind,r.id,r.data))||entries[0]?.record?.label||'one record'})():''
 
  const filters=<div className="flex flex-col gap-2 border-b border-line p-3 lg:flex-row lg:flex-wrap lg:items-center">
   <SearchInput className="min-w-0 flex-1 lg:max-w-[300px]" label="Search activity" placeholder="Search person or record" value={text} onChange={setText}/>
@@ -104,6 +104,7 @@ export function Activity({params}:{params:URLSearchParams}){
 
  return <>
   <PageHeader title="Activity" description="Every change in the app: who made it, when, and what changed."/>
+  <p className="mb-3 text-[13px] text-muted">Not recorded here: changes made directly in the database or the Supabase dashboard. Sign-in changes are made in Supabase first, then recorded.</p>
   <Panel>
    {filters}
    {record&&<div className="border-b border-line px-3 py-2"><span className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-paper px-3 text-[13px] font-semibold ring-1 ring-inset ring-line-strong">Filtered to {chipLabel}<button type="button" aria-label="Remove record filter" onClick={()=>set({record:undefined})} className="-mr-1.5 inline-flex size-7 items-center justify-center rounded-full hover:bg-ink/5"><Icon name="x" className="size-3.5"/></button></span></div>}

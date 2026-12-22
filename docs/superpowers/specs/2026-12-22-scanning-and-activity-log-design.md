@@ -95,6 +95,7 @@ Exceptions and limits, stated in the UI and the docs:
 - **Sign-in account changes run in Supabase Auth first.** These are creating an account, a temporary password, and a first password. If the log write then fails, the Supabase change stands and the app shows an error. The behaviour of the first-password route is unchanged in Release 0.
 - **Changes made directly in the database or in Supabase's dashboard are not captured.**
 - **Exports are reads.** Their entry is written before the CSV is returned. If it can't be written, the export fails.
+- Stale push subscriptions removed by the server after the push service rejects them are housekeeping and are not logged.
 
 ### 3.3 `describeChange(kind, before, after)`
 
@@ -385,7 +386,7 @@ Each release gets its own short design and sign-off. All of them reuse the scann
 
 1. **Release 0.**
    1. PR into `main` (merging does not deploy).
-   2. The owner applies migration `202612220001` to production.
+   2. The owner applies migration `202612220001` to production. **Apply it before deploying**: the new code writes `audit.details` and reads `staff.name`, so deploying first makes every save and the Movements list fail. Apply at a quiet time; the index builds briefly block writes.
    3. The owner deploys with `npm run deploy`.
    4. Add staff names in Settings → Accounts. Superadmin accounts (including your own) cannot be changed there, by design, so set their names in the same SQL session as the migration: `update inventory.staff set name = 'Your Name' where email = 'you@…';`. Until a superadmin has a name, the Activity page shows their email and History shows "by a staff member".
    5. Check one item edit in Activity.
