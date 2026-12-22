@@ -33,6 +33,26 @@ const available=async(item=R.shirt,location=R.loc)=>(await q<{available:number;i
 const uuid=()=>crypto.randomUUID()
 const issue=(extra:Record<string,unknown>={})=>({id:uuid(),kind:'issue',item:R.shirt,location:R.loc,employee:R.jordan,quantity:1,reason:'Handover',terms:R.terms,accepted:true,signature:'Jordan Avery',...extra})
 
+const covered=new Set<string>()
+/** Calls a write route and asserts the newest audit row is the one it should have written (spec L2). Records the route so the final route guard (L6) can check every write route has a case. */
+async function expectLogged<T extends {status:number}>(route:string,call:()=>Promise<T>,want:{action:string;actor:string|null;record:string|null}|((res:T)=>{action:string;actor:string|null;record:string|null}),status=200){
+ const [{last}]=await q<{last:string}>('select coalesce(max(id),0)::text last from inventory.audit')
+ const res=await call()
+ expect(res.status,route).toBe(status)
+ const [newest]=await q<{id:string;action:string;actor:string|null;record:string|null}>('select a.id::text id,a.action,a.actor,a.record from inventory.audit a order by a.id desc limit 1')
+ expect(Number(newest.id),route+' wrote no entry').toBeGreaterThan(Number(last))
+ expect(newest).toMatchObject(typeof want==='function'?want(res):want)
+ covered.add(route)
+ return res
+}
+/** Runs a refused call and asserts it wrote no audit entry. */
+async function expectNotLogged<T extends {status:number}>(call:()=>Promise<T>,status:number){
+ const total=async()=>(await q<{n:string}>('select count(*) n from inventory.audit'))[0].n
+ const before=await total()
+ expect((await call()).status).toBe(status)
+ expect(await total()).toBe(before)
+}
+const tempUntil=()=>new Date(Date.now()+3600000).toISOString()
 beforeAll(async()=>{
  db=new PGlite()
  await db.exec('create role anon; create role authenticated;')
@@ -69,6 +89,16 @@ beforeAll(async()=>{
   if(url===SUPABASE+'/auth/v1/admin/users'&&init?.method==='POST'){
    const sent=JSON.parse(String(init.body))
    return Response.json({id:crypto.randomUUID(),email:sent.email,app_metadata:sent.app_metadata??{},user_metadata:{},aud:'authenticated',created_at:'2026-12-22T00:00:00Z'})
+  }
+  const adminUser=url.match(/^https:\/\/test-project\.supabase\.co\/auth\/v1\/admin\/users\/([0-9a-f-]{36})$/)
+  if(adminUser){// getUserById and updateUserById: an account still on its temporary password
+   const user={id:adminUser[1],email:adminUser[1]+'@example.test',app_metadata:{guardium_temporary_password_until:tempUntil()},user_metadata:{},aud:'authenticated',created_at:'2026-12-22T00:00:00Z'}
+   return Response.json(user)
+  }
+  if(url===SUPABASE+'/auth/v1/token?grant_type=password'&&init?.method==='POST'){// signInWithPassword: only the right temporary password works
+   const sent=JSON.parse(String(init.body))
+   if(sent.password!=='Temporary-pass-1!')return Response.json({code:400,error_code:'invalid_credentials',msg:'Invalid login credentials'},{status:400})
+   return Response.json({access_token:'a.b.c',token_type:'bearer',expires_in:3600,refresh_token:'r',user:{id:String(sent.email).split('@')[0],email:sent.email,app_metadata:{},user_metadata:{},aud:'authenticated',created_at:'2026-12-22T00:00:00Z'}})
   }
   if(url.startsWith('https://challenges.cloudflare.com/turnstile/'))return Response.json({success:turnstileOk,hostname:'staff.guardiumsecurity.com'})
   return realFetch(input as RequestInfo,init)
@@ -152,7 +182,8 @@ describe('uniform request → approval → handover',()=>{
  test('approval needs a current employee and leaves stock untouched',async()=>{
   expect(await api('staff/requests/'+request,{as:S.approver,body:{status:'approved'}})).toMatchObject({status:400,body:{error:'Verify the employee first'}})
   expect(await api('staff/requests/'+request,{as:S.approver,body:{status:'approved',employee:R.ended}})).toMatchObject({status:409,body:{error:'This employee’s employment has ended. Choose a current employee.'}})
-  expect(await api('staff/requests/'+request,{as:S.approver,body:{status:'approved',employee:R.jordan}})).toMatchObject({status:200})
+  await expectLogged('POST /api/staff/requests/:id',()=>api('staff/requests/'+request,{as:S.approver,body:{status:'approved',employee:R.jordan}}),{action:'request.approved',actor:S.approver,record:request})
+  await expectNotLogged(()=>api('staff/requests/'+request,{as:S.approver,body:{status:'approved',employee:R.jordan}}),409)
   expect((await available()).available).toBe(5)
   expect(await api('staff/requests/'+request,{as:S.approver,body:{status:'declined'}})).toMatchObject({status:409,body:{error:'Request was already reviewed'}})
  })
@@ -259,7 +290,7 @@ describe('activity log: records and accounts',()=>{
  test('an item edit is logged with its field changes',async()=>{
   expect((await api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(0)}})).status).toBe(200)
   const before=(await auditRows(R.boots,'item.save')).length
-  expect((await api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(3)}})).status).toBe(200)
+  await expectLogged('POST /api/staff/records/:kind',()=>api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(3)}}),{action:'item.save',actor:S.issuer,record:R.boots})
   const rows=await auditRows(R.boots,'item.save')
   expect(rows).toHaveLength(before+1)
   expect(rows[before]).toMatchObject({actor:S.issuer,details:{created:false,changes:[{field:'threshold',before:0,after:3}]}})
@@ -290,8 +321,7 @@ describe('activity log: records and accounts',()=>{
  })
  test('account changes are logged without the email, and a missing name keeps the stored one',async()=>{
   const email='new@example.test'
-  const made=await api('staff/accounts',{as:S.manager,body:{email,active:true,permissions:['issue'],sites:[],name:'K. Osei'}})
-  expect(made.status).toBe(200)
+  const made=await expectLogged('POST /api/staff/accounts',()=>api('staff/accounts',{as:S.manager,body:{email,active:true,permissions:['issue'],sites:[],name:'K. Osei'}}),res=>({action:'staff.access',actor:S.manager,record:res.body.id}))
   const [first]=await auditRows(made.body.id,'staff.access')
   expect(first.details).toEqual({created:true,changes:[{field:'active',after:true},{field:'permissions',added:['issue'],removed:[]},{field:'name'}]})
   expect(JSON.stringify(first.details)).not.toContain(email)
@@ -318,8 +348,7 @@ describe('activity log: every write',()=>{
  const count=async(action:string)=>Number((await q('select count(*) n from inventory.audit where action=$1',[action]))[0].n)
  test('a public request is logged with a null actor and field names only',async()=>{
   turnstileOk=true
-  const created=await api('public/requests',{body:{name:'Quincy Logged',phone:'780-555-0188',signature:'Quincy Logged',token:'t',lines:[{item:R.shirt,quantity:1}]}})
-  expect(created.status).toBe(201)
+  const created=await expectLogged('POST /api/public/requests',()=>api('public/requests',{body:{name:'Quincy Logged',phone:'780-555-0188',signature:'Quincy Logged',token:'t',lines:[{item:R.shirt,quantity:1}]}}),res=>({action:'request.submitted',actor:null,record:res.body.id}),201)
   const [log]=await entries('request.submitted','record=$2',[created.body.id])
   expect(log.actor).toBeNull()
   expect(log.details.created).toBe(true)
@@ -330,7 +359,7 @@ describe('activity log: every write',()=>{
  test('an issue is logged without the employee, and a replay adds nothing',async()=>{
   await q('update inventory.stock set available=5 where item=$1 and location=$2',[R.shirt,R.loc])
   const body=issue()
-  expect((await api('staff/movements',{as:S.issuer,body})).status).toBe(200)
+  await expectLogged('POST /api/staff/movements',()=>api('staff/movements',{as:S.issuer,body}),{action:'stock.issue',actor:S.issuer,record:body.id})
   const [log]=await entries('stock.issue','record=$2',[body.id])
   expect(log.actor).toBe(S.issuer)
   expect(log.details).toEqual({item:R.shirt,location:R.loc,quantity:1})
@@ -346,28 +375,72 @@ describe('activity log: every write',()=>{
    try{
     const on=await count('notifications.on'),off=await count('notifications.off')
     const mine=sub('abc')
-    expect((await api('staff/push/subscribe',{as:S.supervisor,body:mine})).status).toBe(200)
+    await expectLogged('POST /api/staff/push/subscribe',()=>api('staff/push/subscribe',{as:S.supervisor,body:mine}),{action:'notifications.on',actor:S.supervisor,record:null})
     expect(await count('notifications.on')).toBe(on+1)
     const [log]=(await entries('notifications.on','actor=$2',[S.supervisor])).slice(-1)
     expect(log).toMatchObject({actor:S.supervisor,record:null,details:null})
     expect((await api('staff/push/unsubscribe',{as:S.supervisor,body:{endpoint:sub('unknown').endpoint}})).status).toBe(200)
     expect(await count('notifications.off')).toBe(off)
-    expect((await api('staff/push/unsubscribe',{as:S.supervisor,body:{endpoint:mine.endpoint}})).status).toBe(200)
+    await expectLogged('POST /api/staff/push/unsubscribe',()=>api('staff/push/unsubscribe',{as:S.supervisor,body:{endpoint:mine.endpoint}}),{action:'notifications.off',actor:S.supervisor,record:null})
     expect(await count('notifications.off')).toBe(off+1)
     expect(JSON.stringify(await q('select * from inventory.audit where action like $1',['notifications.%']))).not.toContain('fcm.googleapis.com')
    }finally{for(const k of vapid)delete env[k]}
   })
  })
  test('hold, export and import carry their details',async()=>{
-  expect((await api('staff/retention/hold',{as:S.manager,body:{kind:'employee',id:R.lee,hold:true}})).status).toBe(200)
+  await expectLogged('POST /api/staff/retention/hold',()=>api('staff/retention/hold',{as:S.manager,body:{kind:'employee',id:R.lee,hold:true}}),{action:'retention.hold',actor:S.manager,record:R.lee})
   expect((await entries('retention.hold','record=$2',[R.lee])).slice(-1)[0].details).toEqual({kind:'employee',id:R.lee})
-  const out=await api('staff/export',{as:S.exporter,body:{kind:'employee',expiryOnly:false,includeGps:false}})
-  expect(out.status).toBe(200)
+  const out=await expectLogged('POST /api/staff/export',()=>api('staff/export',{as:S.exporter,body:{kind:'employee',expiryOnly:false,includeGps:false}}),{action:'export.employee',actor:S.exporter,record:null})
   const rows=out.body.csv.trim().split('\n').length-1
   expect((await entries('export.employee','actor=$2',[S.exporter])).slice(-1)[0].details).toEqual({expiryOnly:false,includeGps:false,record:null,rows})
   const batch='a'.repeat(64)
-  expect((await api('staff/import/employees',{as:S.manager,body:{batch,entries:[{row:1,name:'Imported One',phone:'',section:'Static guards'},{row:2,name:'Imported Two',phone:'',section:'Static guards'}]}})).body).toEqual({count:2})
+  const imported=await expectLogged('POST /api/staff/import/employees',()=>api('staff/import/employees',{as:S.manager,body:{batch,entries:[{row:1,name:'Imported One',phone:'',section:'Static guards'},{row:2,name:'Imported Two',phone:'',section:'Static guards'}]}}),{action:'import.employees',actor:S.manager,record:null})
+  expect(imported.body).toEqual({count:2})
   expect((await entries('import.employees')).slice(-1)[0].details).toEqual({rows:2})
+ })
+ test('a declined request is logged, and a second review is refused without an entry',async()=>{
+  const created=await api('public/requests',{body:{name:'Dana Declined',phone:'780-555-0190',signature:'Dana Declined',token:'t',lines:[{item:R.shirt,quantity:1}]}})
+  expect(created.status).toBe(201)
+  const rid=created.body.id
+  await expectNotLogged(()=>api('staff/requests/'+rid,{as:S.issuer,body:{status:'declined'}}),403)
+  await expectLogged('POST /api/staff/requests/:id',()=>api('staff/requests/'+rid,{as:S.approver,body:{status:'declined'}}),{action:'request.declined',actor:S.approver,record:rid})
+  await expectNotLogged(()=>api('staff/requests/'+rid,{as:S.approver,body:{status:'declined'}}),409)
+  await expectNotLogged(()=>api('staff/requests/'+rid,{as:S.approver,body:{status:'approved',employee:R.jordan}}),409)
+ })
+ test('cancelling an order is logged, and a closed order is refused without an entry',async()=>{
+  const supplier=await api('staff/records/supplier',{as:S.manager,body:{data:{name:'Cancel Supply',email:'',phone:'',notes:''}}})
+  const order=await api('staff/records/order',{as:S.manager,body:{data:{supplier:supplier.body.id,lines:[{item:R.shirt,quantity:2}]}}})
+  expect(order.status).toBe(200)
+  await expectNotLogged(()=>api(`staff/orders/${order.body.id}/cancel`,{as:S.approver,body:{}}),403)
+  await expectLogged('POST /api/staff/orders/:id/cancel',()=>api(`staff/orders/${order.body.id}/cancel`,{as:S.manager,body:{}}),{action:'order.cancel',actor:S.manager,record:order.body.id})
+  await expectNotLogged(()=>api(`staff/orders/${order.body.id}/cancel`,{as:S.manager,body:{}}),409)
+ })
+ test('a site check is logged once, and one for an unassigned site is refused without an entry',async()=>{
+  const report={id:uuid(),site:R.siteA,version:'v1',checked:new Date().toISOString(),lines:[{name:'Radio',status:'present',notes:''}],gps:null,reason:'Indoors'}
+  await expectNotLogged(()=>api('staff/checks',{as:S.supervisor,body:{...report,id:uuid(),site:R.siteB}}),403)
+  await expectLogged('POST /api/staff/checks',()=>api('staff/checks',{as:S.supervisor,body:report}),{action:'site.check',actor:S.supervisor,record:report.id})
+  await expectNotLogged(()=>api('staff/checks',{as:S.supervisor,body:report}),200)// a replay logs nothing
+ })
+ test('reissuing a temporary password is logged; a superadmin target is refused without an entry',async()=>{
+  const made=await api('staff/accounts',{as:S.manager,body:{email:'reissue@example.test',active:true,permissions:['issue'],sites:[]}})
+  expect(made.status).toBe(200)
+  await expectNotLogged(()=>api(`staff/accounts/${S.manager}/temporary-password`,{as:S.manager,body:{}}),403)
+  await expectNotLogged(()=>api(`staff/accounts/${made.body.id}/temporary-password`,{as:S.issuer,body:{}}),403)
+  const res=await expectLogged('POST /api/staff/accounts/:id/temporary-password',()=>api(`staff/accounts/${made.body.id}/temporary-password`,{as:S.manager,body:{}}),{action:'staff.temporary_password_reissued',actor:S.manager,record:made.body.id})
+  expect(JSON.stringify(await q(`select details from inventory.audit where action='staff.temporary_password_reissued'`))).not.toContain(res.body.temporaryPassword)
+ })
+ test('releasing a hold is logged with the same details as placing it',async()=>{
+  await api('staff/retention/hold',{as:S.manager,body:{kind:'employee',id:R.ended,hold:true}})
+  await expectLogged('POST /api/staff/retention/hold',()=>api('staff/retention/hold',{as:S.manager,body:{kind:'employee',id:R.ended,hold:false}}),{action:'retention.release',actor:S.manager,record:R.ended})
+  expect((await entries('retention.release','record=$2',[R.ended])).slice(-1)[0].details).toEqual({kind:'employee',id:R.ended})
+  await expectNotLogged(()=>api('staff/retention/hold',{as:S.approver,body:{kind:'employee',id:R.ended,hold:false}}),403)
+ })
+ test('finishing the temporary password is logged under the account itself; a wrong temporary password writes nothing',async()=>{
+  const as=token(S.gps,{app_metadata:{guardium_temporary_password_until:tempUntil()}})
+  const body={current:'Temporary-pass-1!',password:'Brand-new-pass-2!'}
+  await expectNotLogged(()=>api('onboarding/password',{as,body:{...body,current:'Wrong-password-0!'}}),401)
+  await expectLogged('POST /api/onboarding/password',()=>api('onboarding/password',{as,body}),{action:'staff.initial_password',actor:S.gps,record:null})
+  expect((await entries('staff.initial_password','actor=$2',[S.gps])).slice(-1)[0]).toMatchObject({record:null,details:null})
  })
  test('a failing log insert rolls the movement back',async()=>{
   await q('update inventory.stock set available=5 where item=$1 and location=$2',[R.shirt,R.loc])
@@ -376,11 +449,6 @@ describe('activity log: every write',()=>{
    expect((await api('staff/movements',{as:S.issuer,body:issue()})).status).toBe(500)
   }finally{await q('alter table inventory.audit drop constraint test_no_issue')}
   expect((await available()).available).toBe(5)
- })
- test('route guard: every write route is known',()=>{
-  const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
-  // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add a test above, then add it here.
-  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
  })
 })
 
@@ -541,5 +609,17 @@ describe('activity endpoint',()=>{
   expect(line).toContain('""details"":{""note"":""=HYPERLINK(\\""http://x\\"")""}')
   expect(line).toMatch(/,"\{/)
   expect(out.body.csv).not.toMatch(/(^|,)"=HYPERLINK/m)
+ })
+})
+
+// L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
+describe('route guard',()=>{
+ // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
+ const noEntry:string[]=[]
+ test('every write route is known and has an L2 case that checked its audit entry',()=>{
+  const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
+  // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add an expectLogged case above, then add it here.
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+  expect(writes.filter(w=>!covered.has(w)&&!noEntry.includes(w))).toEqual([])
  })
 })
