@@ -106,3 +106,22 @@ export function mergeHistory<M extends {id:string;created_at:string},E extends {
  const lines:HistoryLine<M,E>[]=[...movements.map((movement):HistoryLine<M,E>=>({kind:'movement',at:movement.created_at,key:'m'+movement.id,movement})),...entries.map((entry):HistoryLine<M,E>=>({kind:'change',at:entry.at,key:'a'+entry.id,entry}))]
  return lines.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,limit)
 }
+
+/** What happened in a stock movement, in words. Only issues and returns name the employee. */
+export function movementLine(kind:string,quantity:number,employee?:string|null):string{
+ const n=quantity,who=employee?' '+employee:''
+ switch(kind){
+  case 'issue':return `Issued ${n}`+(employee?' to'+who:'')
+  case 'return':return `Returned ${n}`+(employee?' from'+who:'')
+  case 'receive':return `Received ${n}`
+  case 'transfer':return `Moved ${n}`
+  case 'increase':return `Increased by ${n}`
+  case 'decrease':return `Decreased by ${n}`
+  case 'clear':return `Cleared ${n} from inspection`
+  case 'discard':return `Discarded ${n}`
+  case 'consume':return `Used ${n}`
+  case 'lost':return `Marked ${n} lost`
+  case 'damaged':return `Marked ${n} damaged`
+  default:return `${kind} ${n}`
+ }
+}

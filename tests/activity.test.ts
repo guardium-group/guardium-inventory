@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,mergeHistory,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
+import {actionLabel,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('shows before and after for item fields that changed, and nothing else',()=>{
@@ -164,4 +164,13 @@ describe('mergeHistory',()=>{
   expect(mergeHistory([],[],5)).toEqual([])
   expect(mergeHistory([m('m1','2026-12-01T10:00:00Z')],[],5)).toHaveLength(1)
  })
+})
+
+describe('movementLine',()=>{
+ test.each([
+  ['issue',2,'Eli Fraser','Issued 2 to Eli Fraser'],['issue',2,null,'Issued 2'],
+  ['return',2,'Eli Fraser','Returned 2 from Eli Fraser'],['return',2,undefined,'Returned 2'],
+  ['receive',12,'Eli Fraser','Received 12'],['transfer',3,null,'Moved 3'],['increase',2,null,'Increased by 2'],['decrease',2,null,'Decreased by 2'],
+  ['clear',2,null,'Cleared 2 from inspection'],['discard',2,null,'Discarded 2'],['consume',2,null,'Used 2'],['lost',2,null,'Marked 2 lost'],['damaged',2,null,'Marked 2 damaged'],['mystery',4,'Eli Fraser','mystery 4'],
+ ])('%s %i %s → %s',(kind,quantity,employee,line)=>{expect(movementLine(kind,quantity,employee)).toBe(line)})
 })
