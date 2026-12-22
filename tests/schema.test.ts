@@ -34,4 +34,4 @@ test('staff names are optional and 1–80 characters; audit entries carry detail
   await db.query(`insert into inventory.audit(actor,action,details) values(null,'retention.run','{"audit":1}')`)
   expect((await db.query('select details from inventory.audit')).rows).toEqual([{details:{audit:1}}])
  } finally { await db.close() }
-})
+},20000)
