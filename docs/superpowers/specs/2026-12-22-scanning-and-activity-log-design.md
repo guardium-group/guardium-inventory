@@ -2,7 +2,7 @@
 
 - **Date:** 22 December 2026
 - **Status:** design approved by the owner on 22 Dec 2026. That covers the storyboard's four design sections (building blocks, screens and labels, test points, rollout) for Releases 0 to 2, and test points L1–L6 and 1–13. In this document, Release 0 is §3, Release 1 is §4 and Release 2 is §5.
-- **Storyboard:** `docs/superpowers/storyboards/2026-12-22-barcode-scanning.html`. It is a local file in the main checkout, is not committed, and is not published. Frame numbers below (A1, 1.4, 2.3 and so on) refer to it.
+- **Storyboard:** `docs/superpowers/storyboards/2026-12-22-barcode-scanning.html`, committed with this spec. Open it in a browser from a checkout where `npm install` has run, because it loads the app's fonts from `node_modules` and the logo from `public/brand`. It is not published anywhere. Frame numbers below (A1, 1.4, 2.3 and so on) refer to it.
 
 ## 1. Goal
 
@@ -31,7 +31,7 @@ Every change anyone makes through the app is recorded with who made it, when, an
 | Workflow | TDD skill (`gosavis-v2/docs/parth/matt-pocock-skills/skills/tdd/SKILL.md`) at the seams agreed below. Execution is delegated to cheaper models (section 10). |
 
 Library choices:
-- **Decoder:** `barcode-detector` (Sec-ant, MIT). It uses the browser's built-in BarcodeDetector where that supports the needed formats (Android Chrome). Elsewhere it uses the zxing-cpp WASM engine (`zxing-wasm`), which covers iOS Safari, Windows and Linux.
+- **Decoder:** `barcode-detector` (Sec-ant, MIT), a stand-in for the browser's BarcodeDetector built on the zxing-cpp WASM engine (`zxing-wasm`). Our own `decoder.ts` uses the browser's built-in BarcodeDetector where it supports the needed formats (Android and macOS Chrome) and this package everywhere else (iOS Safari, Windows, Linux).
 - **Code 128 generation:** JsBarcode (MIT).
 - **QR generation:** the existing `qrcode` package.
 
@@ -51,9 +51,9 @@ New file `supabase/migrations/202612220001_audit_details.sql`. The same statemen
 alter table inventory.audit add column details jsonb;
 alter table inventory.staff add column name text
   check (name is null or char_length(name) between 1 and 80);
-create index audit_created_at on inventory.audit (created_at desc, id desc);
-create index audit_actor_created_at on inventory.audit (actor, created_at desc);
-create index audit_record_created_at on inventory.audit (record, created_at desc);
+create index audit_created_at on inventory.audit (created_at);
+create index audit_actor_id on inventory.audit (actor, id desc);
+create index audit_record_id on inventory.audit (record, id desc);
 ```
 
 - **Additive only.** Existing rows keep `details = null`.
@@ -67,7 +67,7 @@ create index audit_record_created_at on inventory.audit (record, created_at desc
 - `staff = null` means no signed-in actor. The UI shows "Public form" for `request.submitted` and "System" for `retention.run`.
 - Every write route calls it **inside the same transaction as its write**. If the insert fails, the write rolls back. The push routes have no transaction today and gain one. The exceptions are listed below the table.
 
-Action names already in use stay unchanged, for compatibility with existing exports. New actions follow the same `area.verb` style.
+Action names already in use stay unchanged, for compatibility with existing exports. New actions follow the same `area.verb` style. The `record` column is the changed record's id. For the new actions it is: `request.submitted`, the request; `notifications.*`, null; `retention.run`, null; `item.barcode_add`, the item; `labels.print`, null; `count.post`, the bin (location). History for a record shows entries whose `record` is that id.
 
 | Route or job | Action | Details | Change from today |
 |---|---|---|---|
@@ -81,10 +81,10 @@ Action names already in use stay unchanged, for compatibility with existing expo
 | `POST /api/staff/orders/:id/cancel` | `order.cancel` | none | unchanged |
 | `POST /api/staff/checks` | `site.check` | none (GPS is never copied) | unchanged |
 | `POST /api/staff/push/subscribe` / `unsubscribe` | `notifications.on` / `notifications.off` | none (the endpoint URL is not logged) | new |
-| `POST /api/staff/retention/hold` | `retention.hold` / `retention.release` | `{kind, id}` (the id records the audit entry number) | gains details |
+| `POST /api/staff/retention/hold` | `retention.hold` / `retention.release` | `{kind, id}`. For `kind: 'audit'` the `record` column stays null, as today, and `id` holds the held entry's number. | gains details |
 | `POST /api/staff/export` | `export.<kind>` | `{expiryOnly, includeGps, record, rows}` | gains details; still written before the response |
 | `POST /api/staff/import/employees` | `import.employees` | `{rows}` | gains details |
-| Scheduled `expire()` | `retention.run` (actor null) | counts: `{requests, checks, movements, employees, audit, gpsPurged}` | new: written in its transaction |
+| Scheduled `expire()` | `retention.run` (actor null) | counts: `{requests, checks, movements, employees, audit, gpsPurged}` | new: written in its transaction. `expire()` opens its own connection, so `audit()` must accept that connection's transaction, or the insert is written directly there. |
 | Release 1: `POST /api/staff/items/:id/barcodes` | `item.barcode_add` | `{added}` | new |
 | Release 1: `POST /api/staff/labels/printed` | `labels.print` | `{kind, count, values, start}` | new |
 | Release 2: `POST /api/staff/movements/batch` (count) | `count.post` | `{list, location, lines:[{item, counted, before, delta, reason}]}` | new: **one entry per list**, not one per line |
@@ -114,10 +114,10 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 **Query parameters:**
 - `person`: a staff id, `public` or `system`;
 - `type`: one of `records | stock | requests | orders | access | exports | retention | labels | notifications | checks`, mapped to action prefixes;
-- `record`: a uuid;
-- `q`: matches the record's name, SKU, location code or asset tag, or the actor's name or email;
+- `record`: a uuid. It matches the `record` column **or** `details->>'item'`, `details->>'location'`, `details->>'destination'`, or an entry of `details->'lines'` with that `item`. This is needed because `stock.<kind>` entries store the **movement** id in `record` (`src/worker.ts:282`) and `count.post` stores the bin, so a plain column match would miss an item's stock history;
+- `q`: matches the labels shown (an item's name, SKU or size; a location's name or code; an asset's tag; an `R-` or `PO-` number) or the actor's name or email. It never matches an employee's name or a request's contents, so a search can't link a person to an entry;
 - `from` and `to`: ISO dates;
-- `before`: an entry id, as a cursor;
+- `before`: an entry id, as a cursor. `audit.id` is a bigint identity, so entries are ordered by `id desc` (insertion order) and the cursor is `id < before`. Ordering by `created_at` would break the cursor, because `now()` is the transaction's start time and a long transaction can commit after a later one;
 - `limit`: default 50, maximum 200.
 
 **Response:**
@@ -125,7 +125,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 { entries: [{ id, at, actor: {id, name, email} | {kind: 'public'|'system'}, action,
               record: {id, kind, label} | null, details, hold, removableFrom }], next }
 ```
-- Entries are newest first.
+- Entries are newest first, by `id`. `from` and `to` filter on `created_at`.
 - `removableFrom` is `at` plus 1 year. Retention may not be on, so the UI words it as "Can be removed from".
 
 **Record labels:**
@@ -152,7 +152,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   - Filters: person, kind of change, date range, and search.
   - Desktop shows a table (When, Person, Action, Record, What changed) grouped by day, with Load more. The phone shows a list.
   - Action labels are readable, for example `item.save` with `created` reads "Added an item" or "Edited an item".
-  - Entries from before Release 0 show who, when and which record, with "No detail recorded".
+  - Entries from before Release 0 show who, when and which record, with "No detail recorded". Their `<kind>.save` actions can't tell a create from an edit, so they read "Saved an item" (and so on).
 - **Entry panel (A2).**
   - Shows changed fields as before → after, or field names with "value hidden". It also shows the record, "Can be removed from" and the entry number.
   - **Hold entry** appears only with both the `retention` and `admin` permissions: the existing `POST /api/staff/retention/hold {kind:'audit'}` requires `retention` and then `exportAllowed(s,'audit')`, which means admin.
@@ -160,7 +160,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 - **History on record panels (A4).**
   - It replaces "Recent movements" (which shows 6 today) on the item detail panel, and on the bin and asset result cards when those arrive in Release 1. It shows the last 5 entries, merging stock movements and record changes.
   - Movements stay visible to everyone who sees them today (`canSeeMovements`: inventory or issue).
-  - Record changes are added for inventory staff, via `GET /api/staff/activity?record=…&limit=5`.
+  - Record changes are added for inventory staff, via `GET /api/staff/activity?record=…&type=records&limit=5`. `type=records` (`<kind>.save` and `item.barcode_add`) keeps stock entries out, because those already come from the movements API and would otherwise show twice.
   - Each line reads "… by Name". **View all** appears for admins only and opens Activity filtered to the record.
 - **Movements API.** `GET /api/staff/movements` adds `actor_name` (`staff.name`, or null) so History can show "by Name". With no name set, it shows "by a staff member".
 - **Staff accounts (Settings).** A Name field (superadmin), optional, 1–80 characters, trimmed. Activity shows the email to admins until a name is set.
@@ -172,10 +172,10 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 |---|---|---|---|
 | L1 | `describeChange`, `describeAccess` | changed fields only; values only for allowlisted kinds; added and removed for arrays; names only otherwise and for unknown kinds; never `gps`; `[]` when nothing changed | unit |
 | L2 | every write route | exactly one entry with actor, action, record and details. A refused call (403, 400, 409) writes no entry and no change. A failing log insert rolls the change back (forced by a test-only constraint added to the PGlite database inside the test). The public form, `retention.run` and the notification routes are logged. | API, PGlite |
-| L3 | `GET /api/staff/activity` | each filter, newest first, cursor paging, labels (employees never named), admin sees all, inventory only for one item, location or asset, and gets names without emails, 403 otherwise | API, PGlite |
+| L3 | `GET /api/staff/activity` | each filter, newest first, cursor paging (including an entry committed out of `created_at` order), `record` finding an item's stock and count entries, `q` never matching an employee's name, labels (employees never named), admin sees all, inventory only for one item, location or asset, and gets names without emails, 403 otherwise | API, PGlite |
 | L4 | retention and export | once retention runs, entries expire after 1 year and held entries survive; the export includes details; formula injection is still blocked | API, extends existing tests |
 | L5 | Activity journeys | filter, open an entry, hidden values stay hidden, History on the item panel, View all and the Activity menu for admins only | browser (Playwright) |
-| L6 | route guard | enumerates the Hono app's routes (`app.routes`, Hono 4.13), keeps those whose method is POST, PUT, PATCH or DELETE (middleware such as `app.use('/api/*')` is listed with method ALL and is excluded), and fails if any lacks an L2 case, so a new write route can't skip logging | unit |
+| L6 | route guard | enumerates the Hono app's routes (`app.routes`, Hono 4.13; `src/worker.ts` today exports only `{fetch, scheduled}`, so `app` becomes a named export), keeps those whose method is POST, PUT, PATCH or DELETE (middleware such as `app.use('/api/*')` is listed with method ALL and is excluded), and fails if any lacks an L2 case, so a new write route can't skip logging | unit |
 
 ## 4. Release 1: Scan and labels
 
@@ -191,7 +191,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   Stored SKUs, location codes, asset tags and barcodes are compared in normalised form.
 - **Uniqueness.**
   - A normalised value may belong to only one thing across SKUs, location codes, asset tags and all item barcodes.
-  - It is checked on every save that touches those fields, and in the add-barcode endpoint, under `pg_advisory_xact_lock(533)`. That is a new fixed key; existing keys are 511, 522 and `hashtextextended(id, 573)`.
+  - It is checked only for values that are **new or changed** by a save (compared with the record's current values), and in the add-barcode endpoint, under `pg_advisory_xact_lock(533)`. That is a new fixed key; existing keys are 511, 522 and `hashtextextended(id, 573)`. Unchanged values are never re-checked, so a clash already in existing data can't block an unrelated edit such as a threshold change.
   - The refusal is a 409 that names the owner: `{kind, id, label}`.
   - Enforcing it in the API needs no migration. Two saves at the same instant are checked by hand on the real database.
 - **`resolveCode(code, rows)`** in `src/lib/inventory.ts` extends `lookupCode`. It tries, in order:
@@ -199,7 +199,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   2. location code, giving a location;
   3. asset tag, giving an asset;
   4. item barcode, giving an item;
-  5. a record id from an old label, giving that record;
+  5. a record id from an old label, giving that record. Compare ids case-insensitively, as `lookupCode` does today: old QR codes hold a lowercase UUID, and `normaliseCode` uppercases it;
   6. an exact, case-insensitive location name, giving a location.
 
   If nothing matches, it returns `{kind:'unknown', code}`. Exact codes always beat a location name.
@@ -291,11 +291,11 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | Label | Small line | Big line | Value |
 |---|---|---|---|
 | Item | item name (or "Site item" / "Uniform" when the big line is the name) | size, or the name if the item has no size | SKU |
-| Location | location name | code | code |
+| Location | location name, as entered (naming a bin "Inventory room · Shelf A · Bin 3" gives the storyboard's look; there is no location hierarchy) | code | code |
 | Asset | item name · Serial | tag | tag |
 
-- **Fonts:** the PDF uses its built-in Helvetica Bold for the small and big lines and Courier for the value. The app's Archivo and Plex fonts ship only as woff2, which jsPDF can't embed. The layout and sizes are as approved, but the typeface differs slightly from the storyboard.
-- **Old labels:** they hold the record UUID and keep scanning through `resolveCode`.
+- **Fonts:** the approved typefaces are kept. jsPDF can embed only TTF, and the app's Archivo and IBM Plex Mono ship as woff2, so static TTFs are added: Archivo Bold (small line), Archivo ExtraBold (big line) and IBM Plex Mono Medium (value), from the fonts' official repositories, with their OFL licence files. They are imported with Vite `?url`, so they land in `/assets/` and the service worker keeps them after first use, and they load only when a PDF is made. If they can't load (a first print with no signal), the PDF falls back to Helvetica Bold and Courier, and the fit rule measures whichever font is in use.
+- **Old labels:** they hold the record UUID (lowercase) and keep scanning through `resolveCode`'s case-insensitive id match.
 - **Logging:** Download PDF calls `POST /api/staff/labels/printed`. When offline it still prints. The record is queued in IndexedDB (`local('label-prints:'+staffId)`) and sent when the connection returns. This is best effort: signing out before that clears the queue.
 
 ### 4.6 Release 1 test points
@@ -303,12 +303,13 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | # | Seam | Proves | Where |
 |---|---|---|---|
 | 1 | `normaliseCode` | UPC-A equals its EAN-13 form; UPC-E expands; a decoded retail code with a bad check digit is refused, but a typed one is kept as typed; `a-03 ` matches `A-03` | unit |
-| 2 | `resolveCode` | SKU, code, tag, barcode, old UUID and location name; exact codes beat names; unknown | unit |
+| 2 | `resolveCode` | SKU, code, tag, barcode, old UUID (including after `normaliseCode` uppercases it) and location name; exact codes beat names; unknown | unit |
 | 3 | repeat filter | counts once while in view, re-arms after about 1 s, a different code counts immediately (fake clock) | unit |
 | 4 | label round trip | every pattern the PDF draws reads back to its value with the real zxing engine in Node, including the longest values | unit (`npm test`) |
+| 4a | label fonts | the PDF embeds Archivo and IBM Plex Mono when they load and falls back to Helvetica and Courier when they don't; every example label's big line fits its column at 21 pt or more without touching the QR box | unit |
 | 5 | Avery layout | all 10 slots against Avery's published measurements; start at 4 fills 4–10, then a new page; a location without a code is refused | unit |
 | 6 | add-barcode endpoint | doesn't touch other fields; 409 names the owner; adding twice is harmless; 403 without inventory; logs `item.barcode_add` | API, PGlite |
-| 7 | records save | location codes and barcodes are kept; uniqueness across all code types | API, PGlite |
+| 7 | records save | location codes and barcodes are kept; uniqueness across all code types; an edit that leaves an already-clashing value unchanged still saves | API, PGlite |
 | 8 | scanner journeys | Chrome's fake camera plays a generated video of real labels (`--use-file-for-fake-video-capture`). Covers look up, link an unknown code, the no-permission fallback, the pre-filled movement, blocked camera then type a code, and no torch button. Falls back to a scripted reader only if the videos prove flaky in CI, and the owner is told. | browser |
 | 9 | decoder under the real headers | the built app on the demo server (production `_headers`): the engine starts with no CSP errors, the `.wasm` file has the right MIME type, and it works offline after first use | browser |
 | 10 | screen sizes | 320–1920 px, 44 px tap targets, no sideways scroll | existing device test |
@@ -348,7 +349,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   4. For each line, compare the current available stock with `expected`. If any line differs, return 409 `{conflicts:[{line, item, expected, now}]}` and roll everything back.
   5. Otherwise, for each non-zero difference, write an `increase` or `decrease` movement and update the balance with `updateBalance`.
      - The reason is `Opening count` if no movement has ever touched that item in that bin (as `location` or `destination`). Otherwise it is `Stock count`.
-     - It goes in `details.reason`, with `details.list` holding the list id.
+     - Each movement's details are `{reason, list, before, counted}`: the available figure before the count and the counted figure. History needs these to show "Counted in A-03: 10 → 11", because a movement otherwise holds only a kind and a quantity.
   6. Serialized items: 400.
   7. Write one `count.post` audit entry.
 
@@ -357,7 +358,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | # | Seam | Proves | Where |
 |---|---|---|---|
 | 11 | count list logic | totals; typed quantities override; not-scanned items must be confirmed or counted; inspection excluded; another bin means finish first; differences against the starting figure | unit |
-| 12 | batch endpoint, count lines | increases and decreases; the Opening or Stock count reason; a stock change during the count is refused with **nothing** posted (start a count, post an issue through the API, post the count, expect 409); posting twice changes nothing; 403 without inventory; one `count.post` entry | API, PGlite |
+| 12 | batch endpoint, count lines | increases and decreases; the Opening or Stock count reason; each movement's details hold `before` and `counted`; a stock change during the count is refused with **nothing** posted (start a count, post an issue through the API, post the count, expect 409); posting twice changes nothing; 403 without inventory; one `count.post` entry | API, PGlite |
 | 13 | count journey | scan the bin, scan items, review, confirm zeros, post, and Catalogue shows the new stock. Includes resuming after a reload, and one staff member's draft staying hidden from another's. | browser |
 
 ## 6. Releases 3–5 (designed later)
