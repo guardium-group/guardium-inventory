@@ -442,6 +442,15 @@ describe('activity log: every write',()=>{
   await expectLogged('POST /api/onboarding/password',()=>api('onboarding/password',{as,body}),{action:'staff.initial_password',actor:S.gps,record:null})
   expect((await entries('staff.initial_password','actor=$2',[S.gps])).slice(-1)[0]).toMatchObject({record:null,details:null})
  })
+ test('stock details store ids in lower case, so History and the record filter find them',async()=>{
+  const hexItem='abcdefab-cdef-4abc-8def-abcdefabcdef',hexLoc='fedcbafe-dcba-4fed-8cba-fedcbafedcba'
+  await q(`insert into inventory.records(id,kind,data) values($1,'item',$2),($3,'location',$4)`,[hexItem,JSON.stringify({name:'Hex item',sku:'HEX-1',size:'',category:'uniform',threshold:0,requestable:false,serialized:false}),hexLoc,JSON.stringify({name:'Hex shelf',type:'shelf'})])
+  await q('insert into inventory.stock values($1,$2,5,0)',[hexItem,hexLoc])
+  const body=issue({item:hexItem.toUpperCase(),location:hexLoc.toUpperCase()})
+  expect((await api('staff/movements',{as:S.issuer,body})).status).toBe(200)
+  const [log]=await entries('stock.issue','record=$2',[body.id])
+  expect(log.details).toMatchObject({item:hexItem,location:hexLoc})
+ })
  test('a failing log insert rolls the movement back',async()=>{
   await q('update inventory.stock set available=5 where item=$1 and location=$2',[R.shirt,R.loc])
   await q(`alter table inventory.audit add constraint test_no_issue check (action <> 'stock.issue') not valid`)
@@ -480,8 +489,12 @@ describe('activity endpoint',()=>{
   expect(nums).toEqual([...nums].sort((a,b)=>b-a))
   const save=res.body.entries.find((e:any)=>e.action==='item.save'&&e.record?.id===item)
   expect(save).toMatchObject({actor:{id:S.manager,name:names.manager,email:S.manager+'@example.test'},record:{kind:'item',label:`Zorbo ${tag} · XL`},hold:false,details:{created:true}})
-  const at=new Date(save.at);at.setUTCFullYear(at.getUTCFullYear()+1)
-  expect(save.removableFrom).toBe(at.toISOString())
+  const [{due}]=await q<{due:Date}>(`select created_at+interval '1 year' due from inventory.audit where id=$1`,[save.id])// Postgres decides, as the day-of-deletion rule does
+  expect(save.removableFrom).toBe(due.toISOString())
+ })
+ test('an entry made on 29 February can be removed on 28 February a year on',async()=>{
+  const [leap]=await q<{id:string}>(`insert into inventory.audit(actor,action,created_at) values($1,'labels.leap_day','2028-02-29T12:00:00Z') returning id::text`,[S.revoked])
+  expect((await list('type=labels&person='+S.revoked)).body.entries.find((e:any)=>e.id===leap.id).removableFrom).toBe('2029-02-28T12:00:00.000Z')
  })
  test('paging with before repeats nothing and covers the same entries',async()=>{
   const all=ids(await list('person='+S.manager+'&limit=200'))

@@ -10,8 +10,9 @@ import {ids} from './fixtures/synthetic.mjs'
 const demo=await startDemoServer({port:0})
 const browser=await chromium.launch({channel:'chrome',headless:true})
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
-const shots='.superpowers/sdd'
-await mkdir(shots,{recursive:true})
+// Set SCREENSHOTS=<dir> to save a screenshot when a step fails.
+const shots=process.env.SCREENSHOTS
+if(shots)await mkdir(shots,{recursive:true})
 const sizes=[['desktop',{width:1440,height:900},false],['phone',{width:390,height:844},true]]
 const cap=ids.sku['UNI-CAP-OS']
 try{
@@ -21,7 +22,7 @@ try{
   await context.addInitScript(()=>{window.__csp=[];addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI))})
   const page=await context.newPage()
   await page.route('https://challenges.cloudflare.com/**',block)
-  const step=async(name,fn)=>{try{await fn()}catch(e){await page.screenshot({path:`${shots}/task-9-fail-${device}-${name}.png`}).catch(()=>undefined);console.error(`✗ ${device} ${name}: screenshot ${shots}/task-9-fail-${device}-${name}.png`);throw e}}
+  const step=async(name,fn)=>{try{await fn()}catch(e){if(shots){await page.screenshot({path:`${shots}/activity-fail-${device}-${name}.png`}).catch(()=>undefined);console.error(`✗ ${device} ${name}: screenshot ${shots}/activity-fail-${device}-${name}.png`)}else console.error(`✗ ${device} ${name}`);throw e}}
   const rowOf=text=>page.locator(touch?'main li':'main tbody tr').filter({hasText:text})
   const entryPanel=()=>page.getByRole('dialog')
   await page.goto(demo.url+'/__demo?role=manager')
@@ -146,7 +147,7 @@ try{
   await item.getByText(/by /).first().waitFor()
   assert.match(await item.innerText(),/Issued|Received|Returned|Adjusted|Moved|Lost|Damaged/,'History shows movement lines')
   assert.equal(await item.getByRole('link',{name:'View all'}).count(),0,'no View all for the issuer')
- }catch(e){await page.screenshot({path:`${shots}/task-9-fail-issuer.png`}).catch(()=>undefined);console.error(`✗ issuer: screenshot ${shots}/task-9-fail-issuer.png`);throw e}
+ }catch(e){if(shots){await page.screenshot({path:`${shots}/activity-fail-issuer.png`}).catch(()=>undefined);console.error(`✗ issuer: screenshot ${shots}/activity-fail-issuer.png`)}else console.error('✗ issuer');throw e}
  // 6. No CSP violations.
  assert.deepEqual(await page.evaluate(()=>window.__csp),[],'no Content-Security-Policy violations')
  await context.close()
