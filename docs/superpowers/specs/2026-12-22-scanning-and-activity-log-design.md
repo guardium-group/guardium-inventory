@@ -28,6 +28,8 @@ Every change anyone makes through the app is recorded with who made it, when, an
 | Activity log scope | Every change made through the app, with detail. Views and look-ups are not logged. |
 | Log retention | Unchanged: an entry becomes removable 1 year after creation unless it is held. Automatic retention is **not switched on yet**: `RETENTION_ENABLED` is unset, and that readiness step is unchecked. |
 | Staff names | Staff accounts gain a name. History on record panels shows "by Name" to the staff who can open those panels. |
+| Location names | No location hierarchy is added. A location is `{name, type}`; staff type the whole path as the name ("Inventory room · Shelf A · Bin 3"). Decided 22 Dec 2026. |
+| Site stock | Stock held at client sites is counted with the existing movement form. Count works on locations only. Decided 22 Dec 2026. |
 | Workflow | TDD skill (`gosavis-v2/docs/parth/matt-pocock-skills/skills/tdd/SKILL.md`) at the seams agreed below. Execution is delegated to cheaper models (section 10). |
 
 Library choices:
@@ -75,7 +77,7 @@ Action names already in use stay unchanged, for compatibility with existing expo
 | `POST /api/onboarding/password` | `staff.initial_password` | none | unchanged (see the exception below) |
 | `POST /api/staff/accounts` | `staff.access` | `created`; `permissions` and `sites` `{added, removed}`; `active` `{before, after}`; `name` changed (true/false). The email is never logged. | gains details |
 | `POST /api/staff/accounts/:id/temporary-password` | `staff.temporary_password_reissued` | none | unchanged |
-| `POST /api/staff/records/:kind` | `<kind>.save` | `created`, `changes` (§3.3) | **moved inside the transaction**; gains details |
+| `POST /api/staff/records/:kind` | `<kind>.save` | `created`, `changes` (§3.3) | **moved inside the transaction**; gains details. An edit reads the current version with `row(tx, id, kind, true)` before writing, so two saves at once can't record the wrong change. |
 | `POST /api/staff/requests/:id` | `request.approved` / `request.declined` | none | unchanged |
 | `POST /api/staff/movements` | `stock.<kind>` | `item`, `location`, `destination`, `quantity`, `request`, `order`, `asset`. **Never `employee`.** | gains details |
 | `POST /api/staff/orders/:id/cancel` | `order.cancel` | none | unchanged |
@@ -148,7 +150,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 ### 3.5 Screens
 
 - **Activity page (A1–A3).**
-  - Route `#/activity`. A nav section `{id:'activity', label:'Activity', icon:'clock', group:'Admin', visible: can(s,'admin')}`.
+  - Route `#/activity`. A nav section `{id:'activity', label:'Activity', icon:'clock', group:'Admin', visible: can(s,'admin')}` in `src/app/nav.ts`, **and** a line in the screen map in `src/workspace.tsx` (`section.id==='activity'&&<Activity/>`). The app draws each page from that map; a section without a line there renders nothing.
   - Filters: person, kind of change, date range, and search.
   - Desktop shows a table (When, Person, Action, Record, What changed) grouped by day, with Load more. The phone shows a list.
   - Action labels are readable, for example `item.save` with `created` reads "Added an item" or "Edited an item".
@@ -157,7 +159,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   - Shows changed fields as before → after, or field names with "value hidden". It also shows the record, "Can be removed from" and the entry number.
   - **Hold entry** appears only with both the `retention` and `admin` permissions: the existing `POST /api/staff/retention/hold {kind:'audit'}` requires `retention` and then `exportAllowed(s,'audit')`, which means admin.
   - **Open record** goes to the record.
-- **History on record panels (A4).**
+- **History on record panels (A4).** A shared component, `src/components/history.tsx`, so Release 1's bin and asset cards reuse it.
   - It replaces "Recent movements" (which shows 6 today) on the item detail panel, and on the bin and asset result cards when those arrive in Release 1. It shows the last 5 entries, merging stock movements and record changes.
   - Movements stay visible to everyone who sees them today (`canSeeMovements`: inventory or issue).
   - Record changes are added for inventory staff, via `GET /api/staff/activity?record=…&type=records&limit=5`. `type=records` (`<kind>.save` and `item.barcode_add`) keeps stock entries out, because those already come from the movements API and would otherwise show twice.
@@ -173,8 +175,8 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | L1 | `describeChange`, `describeAccess` | changed fields only; values only for allowlisted kinds; added and removed for arrays; names only otherwise and for unknown kinds; never `gps`; `[]` when nothing changed | unit |
 | L2 | every write route | exactly one entry with actor, action, record and details. A refused call (403, 400, 409) writes no entry and no change. A failing log insert rolls the change back (forced by a test-only constraint added to the PGlite database inside the test). The public form, `retention.run` and the notification routes are logged. | API, PGlite |
 | L3 | `GET /api/staff/activity` | each filter, newest first, cursor paging by id (no entry twice; an entry with an earlier `created_at` but a higher id is ordered by id), `record` finding an item's stock and count entries, `q` never matching an employee's name, labels (employees never named), admin sees all, inventory only for one item, location or asset, and gets names without emails, 403 otherwise | API, PGlite |
-| L4 | retention and export | once retention runs, entries expire after 1 year and held entries survive; the export includes details; formula injection is still blocked | API, extends existing tests |
-| L5 | Activity journeys | filter, open an entry, hidden values stay hidden, History on the item panel, View all and the Activity menu for admins only | browser (Playwright) |
+| L4 | retention and export | once retention runs, entries expire after 1 year and held entries survive; the export includes details; formula injection is still blocked | API. The scheduled retention job has **no tests today**. A new `tests/retention.test.ts` calls `worker.scheduled` with `RETENTION_ENABLED: 'true'` against **its own** database. The API tests' shared database holds an employee who left in 2020, which a retention run would delete. |
+| L5 | Activity journeys | filter, open an entry, hidden values stay hidden, History on the item panel, View all and the Activity menu for admins only. The Activity page is added to the screen-size test (`tests/browser-devices.mjs`). | browser (Playwright) |
 | L6 | route guard | enumerates the Hono app's routes (`app.routes`, Hono 4.13; `src/worker.ts` today exports only `{fetch, scheduled}`, so `app` becomes a named export), keeps those whose method is POST, PUT, PATCH or DELETE (middleware such as `app.use('/api/*')` is listed with method ALL and is excluded), and fails if any lacks an L2 case, so a new write route can't skip logging | unit |
 
 ## 4. Release 1: Scan and labels
@@ -222,7 +224,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 
 ### 4.3 Screens (frames 1.1–1.11, D1–D2)
 
-- **Scan button in the top bar** on every page, for staff who pass `canSeeStock`. It opens `#/scan`.
+- **Scan button in the top bar** on every page, for staff who pass `canSeeStock`. It opens `#/scan`. A route that isn't in `sections` falls back to Overview (`src/workspace.tsx`), so Scan gets a section entry with a flag that keeps it out of the menu, plus its line in the screen map.
 - **The Catalogue's own scan button** keeps its job of filtering the list. It switches from a still photo to the live camera.
 - **Scan page** (`src/screens/scan.tsx`): camera, Type a code, Take a photo, and Back.
 - **Result cards:**
@@ -296,7 +298,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 
 - **Fonts:** the approved typefaces are kept. jsPDF can embed only TTF, and the app's Archivo and IBM Plex Mono ship as woff2, so static TTFs are added: Archivo Bold (small line), Archivo ExtraBold (big line) and IBM Plex Mono Medium (value), from the fonts' official repositories, with their OFL licence files. They are imported with Vite `?url`, so they land in `/assets/` and the service worker keeps them after first use, and they load only when a PDF is made. If they can't load (a first print with no signal), the PDF falls back to Helvetica Bold and Courier, and the fit rule measures whichever font is in use.
 - **Old labels:** they hold the record UUID (lowercase) and keep scanning through `resolveCode`'s case-insensitive id match.
-- **Logging:** Download PDF calls `POST /api/staff/labels/printed`. When offline it still prints. The record is queued in IndexedDB (`local('label-prints:'+staffId)`) and sent when the connection returns. This is best effort: signing out before that clears the queue.
+- **Logging:** Download PDF calls `POST /api/staff/labels/printed`. When offline it still prints. The record is queued in IndexedDB (`local('label-prints:'+staffId)`) and sent when the connection returns. Sign-out keeps an unsent queue, as it already does for unsent site checks (`src/main.tsx`). It is sent the next time that person signs in on that device, and it is lost only if the browser's storage is cleared.
 
 ### 4.6 Release 1 test points
 
@@ -311,7 +313,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | 6 | add-barcode endpoint | doesn't touch other fields; 409 names the owner; adding twice is harmless; 403 without inventory; logs `item.barcode_add` | API, PGlite |
 | 7 | records save | location codes and barcodes are kept; uniqueness across all code types; an edit that leaves an already-clashing value unchanged still saves | API, PGlite |
 | 8 | scanner journeys | Chrome's fake camera plays a generated video of real labels (`--use-file-for-fake-video-capture`). Covers look up, link an unknown code, the no-permission fallback, the pre-filled movement, blocked camera then type a code, and no torch button. Falls back to a scripted reader only if the videos prove flaky in CI, and the owner is told. | browser |
-| 9 | decoder under the real headers | the built app on the demo server (production `_headers`): the engine starts with no CSP errors, the `.wasm` file has the right MIME type, and it works offline after first use | browser |
+| 9 | decoder under the real headers | the built app on the demo server (production `_headers`): the engine starts with no CSP errors and works offline after first use. The demo server's file types gain `.wasm` (`application/wasm`) and `.ttf` (`font/ttf`). This tests the demo server, not Cloudflare, so the rollout checks the live `.wasm` response. | browser |
 | 10 | screen sizes | 320–1920 px, 44 px tap targets, no sideways scroll | existing device test |
 
 ## 5. Release 2: Count (the opening stock-take first)
@@ -319,7 +321,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 ### 5.1 Flow (2.1–2.8)
 
 1. **Start.** On the Scan page, the job bar starts Count. An unfinished list shows Continue or Discard (Discard asks to confirm).
-2. **Scan the bin label.** This fetches current stock with `GET /api/staff/stock` (it returns all stock rows, and the client keeps that bin's) and stores it as the starting figure. Counting needs the inventory permission; the screen checks it, and the batch endpoint enforces it.
+2. **Scan the location label.** Any location (room, shelf or bin) can be counted; a site can't. This fetches **fresh** stock with `GET /api/staff/stock` (it returns all stock rows, and the client keeps that location's) and stores it as the starting figure. The stock the app loaded when it opened may be out of date, so it isn't used. Counting needs the inventory permission; the screen checks it, and the batch endpoint enforces it.
 3. **Scan items.**
    - Each scan adds 1, and a typed quantity overrides the scans.
    - Figures on record stay hidden while counting.
@@ -330,20 +332,20 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 4. **Review.**
    - For each item: counted, on record (available at the start) and the change.
    - Items on record but not scanned block Post until each is counted or confirmed as 0.
-5. **Post.** It needs a connection, and it is all or nothing. A refusal highlights the line and keeps the list (2.7). Success leads to Count the next bin or Done (2.8).
+5. **Post.** It needs a connection, and it is all or nothing. A refusal highlights the line and keeps the list (2.7). Success reloads the app's data and leads to Count the next bin or Done (2.8).
 
 **Saved list:**
 - `src/lib/scan/count.ts` holds the pure list logic.
 - The draft is saved after every change at `local('scan-draft:'+staffId)`: one draft per staff member, one bin per count.
 - Each line's movement id is created when the line is added.
-- **Offline limit:** the app holds catalogue data only while it is open. A draft reopened with no signal shows, but new scans can't be matched until the signal returns.
+- **Offline limit:** the app holds catalogue data only while it is open. A draft reopened with no signal shows, but new scans can't be matched until the signal returns. For the draft to show, the Scan page joins Sites and Settings in the list of pages the app still opens when it is offline with no data (`src/workspace.tsx`).
 
 ### 5.2 `POST /api/staff/movements/batch`
 
 - **Designed with two line types.** Release 2 builds count lines only. Movement lines (`{id, kind, item, location, destination?, employee?, request?, order?, asset?, quantity, details}`) arrive in Release 3. At that point the single-movement logic moves into a shared `applyMovement(tx, staff, line)`, and `POST /api/staff/movements` keeps working unchanged.
 - **Count body:** `{id, kind:'count', location, startedAt, lines:[{id, item, counted, expected}]}`. `expected` is the available stock at the start of the count.
 - **Server rules:**
-  1. `need(inventory)`.
+  1. `need(inventory)`. The `location` must be a record of kind `location` (any type). A site is refused with 400.
   2. `claim(id)`. A replayed list returns 200 `{replayed:true}` and writes nothing.
   3. One transaction. Lock each line's item record with `row(tx, item, 'item', true)` (`FOR UPDATE`), in ascending item-id order so two lists can't deadlock. This is the same lock `POST /api/staff/movements` takes, so a count and a single movement on the same item run one after the other.
   4. For each line, compare the current available stock with `expected`. If any line differs, return 409 `{conflicts:[{line, item, expected, now}]}` and roll everything back.
@@ -396,6 +398,7 @@ Each release gets its own short design and sign-off. All of them reuse the scann
       - each reads an Avery label (both codes), a product tag and a SUPVAN print;
       - each keeps scanning when the signal drops with the app left open.
    5. Set `MIN_MODULE_MM` from the test print.
+   6. On the live site, check that the scanner's `.wasm` file is served as `application/wasm` and that the scanner starts on a phone.
 3. **Release 2.**
    1. PR, merge, deploy. No migration.
    2. The opening stock-take, bin by bin.
@@ -406,6 +409,7 @@ Each release gets its own short design and sign-off. All of them reuse the scann
 - **TDD rules.** Tests sit only at the seams above and test behaviour through public functions and endpoints. Work in vertical slices: one failing test, then the least code to pass it, then `npm test` and `tsc`, then commit only the files involved. Refactoring happens in review.
 - **Fakes** are used only at system boundaries: the camera (Chrome's fake video), the clock, and the existing sign-in and Turnstile stubs. Barcode reading always uses the real engine.
 - **API tests** run on PGlite loaded with `supabase/initial-setup.sql`, so §3.1's statements go into that file before its `commit;`. Its final summary `select` must stay last.
+- **Browser tests don't run `src/worker.ts`.** They run `scripts/demo-server.mjs`, a separate in-memory copy of the API. Every new route, and every new field in a response, must be added there too, in the same release.
 - **Checked by hand:**
   - real phones with real labels;
   - Android's built-in reader;
@@ -417,6 +421,8 @@ Each release gets its own short design and sign-off. All of them reuse the scann
 - Handheld or USB scanners. The Type a code box would accept one later.
 - Printing straight to a label printer.
 - Asset-tracked items in counts.
+- Counting stock held at client sites. It is counted with the existing movement form.
+- A location hierarchy (parents for rooms, shelves and bins).
 - Offline posting.
 - Logging views and look-ups. Viewing personal data stays unaudited, as the readiness doc notes.
 - Sign-ins. Supabase keeps its own log.
@@ -435,5 +441,3 @@ Each release gets its own short design and sign-off. All of them reuse the scann
 - **Automatic retention is off.** Activity says "Can be removed from" rather than "deleted on".
 - **iPhone behaviour:** torch control and live video in the home-screen app are confirmed only by the device check.
 - **Label fonts:** at plan time, confirm that static TTF instances (not only variable fonts) exist in the official Archivo and IBM Plex repositories.
-- **Decision needed: bin names.** The approved label and bin card show "Inventory room · Shelf A · Bin 3", but a location is only `{name, type}` with no parent. Either staff type the whole path as the name, or locations gain a parent.
-- **Decision needed: stock held at client sites.** `updateBalance` accepts sites as stock locations and the movement form offers them, but sites have no code and Count starts from a bin scan. Either sites get codes and labels, Count lets you pick a site, or site stock is counted with the existing movement form and that goes under §9.
