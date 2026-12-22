@@ -43,3 +43,21 @@ export function recordLabel(kind:string|null,id:string,data:Record<string,unknow
  if(kind==='check')return 'Site check'
  return 'Removed record'
 }
+
+const stockLabels:Record<string,string>={receive:'Received stock',issue:'Issued stock',return:'Returned stock',transfer:'Moved stock',increase:'Increased stock',decrease:'Decreased stock',clear:'Cleared inspection',discard:'Discarded stock',consume:'Used stock',lost:'Marked lost',damaged:'Marked damaged'}
+const otherLabels:Record<string,string>={'staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees'}
+const exportLabels:Record<string,string>={employee:'employees',movement:'movements',audit:'activity',request:'requests',check:'site checks',gps:'locations'}
+/** Readable name for an audit action. Unknown actions read as the raw action. */
+export function actionLabel(action:string,details:unknown):string{
+ if(otherLabels[action])return otherLabels[action]
+ const [head,...rest]=action.split('.'),tail=rest.join('.')
+ if(head==='stock'&&stockLabels[tail])return stockLabels[tail]
+ if(head==='export'&&tail)return 'Exported '+(exportLabels[tail]??tail)
+ if(tail==='save'&&/^[a-z_]+$/.test(head)){
+  const created=(details as {created?:unknown}|null|undefined)?.created,noun=(/^[aeiou]/.test(head)?'an ':'a ')+head.replace(/_/g,' ')
+  return (created===true?'Added ':created===false?'Edited ':'Saved ')+noun
+ }
+ return action
+}
+/** "lowStock" → "Low stock" */
+export const fieldLabel=(field:string)=>{const t=field.replace(/([a-z0-9])([A-Z])/g,'$1 $2').replace(/_/g,' ').toLowerCase();return t.charAt(0).toUpperCase()+t.slice(1)}

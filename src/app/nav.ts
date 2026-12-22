@@ -18,6 +18,7 @@ export const sections:Section[]=[
  {id:'purchasing',label:'Purchasing',icon:'truck',group:'Stock',visible:s=>can(s,'purchasing')},
  {id:'sites',label:'Sites',icon:'pin',group:'Field',visible:s=>can(s,'sites','check')},
  {id:'reports',label:'Reports',icon:'file',group:'Admin',visible:s=>can(s,'import','export','retention')},
+ {id:'activity',label:'Activity',icon:'clock',group:'Admin',visible:s=>can(s,'admin')},
  {id:'settings',label:'Settings',icon:'cog',group:'Admin',visible:()=>true},
 ]
 export const visibleSections=(staff:Staff)=>sections.filter(s=>s.visible(staff))

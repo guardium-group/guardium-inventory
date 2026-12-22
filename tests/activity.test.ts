@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {describeAccess,describeChange,recordLabel} from '../src/lib/activity'
+import {actionLabel,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('shows before and after for item fields that changed, and nothing else',()=>{
@@ -81,5 +81,40 @@ describe('recordLabel',()=>{
   expect(recordLabel('terms',id,{body:'x'})).toBe('Terms of issue')
   expect(recordLabel('check',id,{site:'x'})).toBe('Site check')
   expect(recordLabel(null,id,null)).toBe('Removed record')
+ })
+})
+
+describe('actionLabel',()=>{
+ test('saves read as added, edited or saved, with a/an',()=>{
+  expect(actionLabel('item.save',{created:true,changes:[]})).toBe('Added an item')
+  expect(actionLabel('item.save',{created:false,changes:[]})).toBe('Edited an item')
+  expect(actionLabel('item.save',null)).toBe('Saved an item')
+  expect(actionLabel('location.save',{created:true})).toBe('Added a location')
+  expect(actionLabel('employee.save',{created:false})).toBe('Edited an employee')
+  expect(actionLabel('order.save',undefined)).toBe('Saved an order')
+  expect(actionLabel('asset.save',{created:true})).toBe('Added an asset')
+ })
+ test('stock actions use the fixed map',()=>{
+  const map={receive:'Received stock',issue:'Issued stock',return:'Returned stock',transfer:'Moved stock',increase:'Increased stock',decrease:'Decreased stock',clear:'Cleared inspection',discard:'Discarded stock',consume:'Used stock',lost:'Marked lost',damaged:'Marked damaged'}
+  for(const [kind,label] of Object.entries(map))expect(actionLabel('stock.'+kind,null)).toBe(label)
+  expect(actionLabel('stock.mystery',null)).toBe('stock.mystery')
+ })
+ test('other known actions',()=>{
+  const map={'staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees'}
+  for(const [action,label] of Object.entries(map))expect(actionLabel(action,null)).toBe(label)
+ })
+ test('exports name what was exported',()=>{
+  const map={employee:'employees',movement:'movements',audit:'activity',request:'requests',check:'site checks',gps:'locations'}
+  for(const [kind,label] of Object.entries(map))expect(actionLabel('export.'+kind,null)).toBe('Exported '+label)
+  expect(actionLabel('export.thing',null)).toBe('Exported thing')
+ })
+ test('an unknown action reads as itself',()=>{expect(actionLabel('labels.print',null)).toBe('labels.print')})
+})
+
+describe('fieldLabel',()=>{
+ test('camelCase becomes sentence case',()=>{
+  expect(fieldLabel('threshold')).toBe('Threshold')
+  expect(fieldLabel('requestable')).toBe('Requestable')
+  expect(fieldLabel('lowStockLevel')).toBe('Low stock level')
  })
 })
