@@ -336,10 +336,13 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     }).sort((x, y) => y.a.id - x.a.id).slice(0, p.limit)
     const entries = rows.map(({ a, item, t, actor }) => {
       const rid = item ?? a.record, due = new Date(a.created_at); due.setUTCFullYear(due.getUTCFullYear() + 1)
+      // A staff.* entry's record is a staff account: its name, else (admins only) its email.
+      const ts = a.action.startsWith('staff.') && a.record ? state.accounts.find((x) => x.id === a.record) : undefined
+      const staffRecord = ts ? { id: ts.id, kind: 'staff', label: ts.name || (admin && ts.email) || 'Staff account' } : { id: a.record, kind: null, label: 'Removed account' }
       return {
         id: String(a.id), at: new Date(a.created_at).toISOString(),
         actor: a.actor ? { id: a.actor, name: actor?.name ?? null, ...(admin && { email: actor?.email }) } : { kind: a.action === 'request.submitted' ? 'public' : 'system' },
-        action: a.action, record: t ? { id: t.id, kind: t.kind, label: recordLabel(t) } : rid ? { id: rid, kind: null, label: 'Removed record' } : null,
+        action: a.action, record: t ? { id: t.id, kind: t.kind, label: recordLabel(t) } : a.action.startsWith('staff.') && a.record ? staffRecord : rid ? { id: rid, kind: null, label: 'Removed record' } : null,
         details: a.details, hold: Boolean(state.holds[a.id + ':audit']), removableFrom: due.toISOString(),
       }
     })

@@ -256,14 +256,16 @@ app.get('/api/staff/activity',async c=>{
   const [r]=p.record&&can(s,'inventory')?await db.execute<{kind:string}>(sql`select kind from inventory.records where id=${p.record}`):[]
   if(!r||!['item','location','asset'].includes(r.kind))throw new Fault('Permission required',403)
  }
- type A={id:string;created_at:string;removable_from:string;actor:string|null;actor_name:string|null;actor_email:string|null;action:string;record:string|null;details:any;hold:boolean;mitem:string|null;tid:string|null;tkind:string|null;tdata:Record<string,unknown>|null}
- const rows=await db.execute<A>(sql`select a.id::text id,a.created_at,a.created_at+interval '1 year' removable_from,a.actor,s.name actor_name,s.email actor_email,a.action,a.record,a.details,a.hold,m.item mitem,t.id tid,t.kind tkind,t.data tdata
-  from inventory.audit a left join inventory.staff s on s.id=a.actor left join inventory.movements m on m.id=a.record
+ type A={id:string;created_at:string;removable_from:string;actor:string|null;actor_name:string|null;actor_email:string|null;action:string;record:string|null;details:any;hold:boolean;mitem:string|null;tid:string|null;tkind:string|null;tdata:Record<string,unknown>|null;tsid:string|null;tsname:string|null;tsemail:string|null}
+ const rows=await db.execute<A>(sql`select a.id::text id,a.created_at,a.created_at+interval '1 year' removable_from,a.actor,s.name actor_name,s.email actor_email,a.action,a.record,a.details,a.hold,m.item mitem,t.id tid,t.kind tkind,t.data tdata,ts.id tsid,ts.name tsname,ts.email tsemail
+  from inventory.audit a left join inventory.staff s on s.id=a.actor left join inventory.movements m on m.id=a.record left join inventory.staff ts on a.action like 'staff.%' and ts.id=a.record
   left join inventory.records t on t.id=case when a.action like 'stock.%' then coalesce(case when a.details->>'item'~*${uuidText} then (a.details->>'item')::uuid end,m.item) when m.id is not null then m.item else a.record end
   where ${activityFilter(p,admin)} order by a.id desc limit ${p.limit}`)
  const entries=rows.map(r=>{
   const stock=r.action.startsWith('stock.'),item=stock?(typeof r.details?.item==='string'&&new RegExp(uuidText,'i').test(r.details.item)?r.details.item:r.mitem):null
-  const record=r.tid?{id:r.tid,kind:r.tkind,label:recordLabel(r.tkind,r.tid,r.tdata)}:item||r.record?{id:(item??r.record) as string,kind:null,label:recordLabel(null,'',null)}:null
+  // A staff.* entry's record is a staff account: its name, else (admins only) its email. Only admins can reach these entries.
+  const staffed=r.action.startsWith('staff.')&&r.record
+  const record=r.tid?{id:r.tid,kind:r.tkind,label:recordLabel(r.tkind,r.tid,r.tdata)}:staffed?(r.tsid?{id:r.tsid,kind:'staff',label:r.tsname||(admin&&r.tsemail)||'Staff account'}:{id:r.record as string,kind:null,label:'Removed account'}):item||r.record?{id:(item??r.record) as string,kind:null,label:recordLabel(null,'',null)}:null
   const actor=r.actor?{id:r.actor,name:r.actor_name,...(admin&&{email:r.actor_email})}:{kind:r.action==='request.submitted'?'public':'system'}
   return {id:r.id,at:new Date(r.created_at).toISOString(),actor,action:r.action,record,details:r.details,hold:r.hold,removableFrom:new Date(r.removable_from).toISOString()}
  })

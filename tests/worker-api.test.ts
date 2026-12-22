@@ -493,6 +493,16 @@ describe('activity endpoint',()=>{
   expect(gone.body.entries[0].record).toEqual({id:removed,kind:null,label:'Removed record'})
   expect((await list('person=system')).body.entries[0].record).toBeNull()
  })
+ test('staff entries name the account they changed: the name, else the email for an admin, else "Removed account"',async()=>{
+  const named=await api('staff/accounts',{as:S.manager,body:{email:`named-${tag}@example.test`,active:true,permissions:[],sites:[],name:'Nia Named '+tag}})
+  const bare=await api('staff/accounts',{as:S.manager,body:{email:`bare-${tag}@example.test`,active:true,permissions:[],sites:[]}})
+  const label=async(id:string)=>(await list('type=access&record='+id)).body.entries.find((e:any)=>e.record?.id===id)?.record
+  expect(await label(named.body.id)).toEqual({id:named.body.id,kind:'staff',label:'Nia Named '+tag})
+  expect(await label(bare.body.id)).toEqual({id:bare.body.id,kind:'staff',label:`bare-${tag}@example.test`})
+  const gone=uuid()
+  await q(`insert into inventory.audit(actor,action,record) values($1,'staff.access',$2)`,[S.manager,gone])
+  expect((await list('type=access&limit=200')).body.entries.find((e:any)=>e.record?.id===gone).record).toEqual({id:gone,kind:null,label:'Removed account'})
+ })
  test('only admins and inventory staff looking at one stock record may read it',async()=>{
   expect((await list('',S.issuer)).status).toBe(403)
   expect((await list('record='+R.jordan,S.issuer)).status).toBe(403)
