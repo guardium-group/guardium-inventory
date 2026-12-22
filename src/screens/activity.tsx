@@ -6,7 +6,7 @@ import {buttonClass,cn} from '../ui'
 import {Icon,type IconName} from '../components/icons'
 import {Sheet,SheetSection} from '../components/ui/sheet'
 import {Alert,Avatar,EmptyState,FilterSelect,KeyValue,PageHeader,Panel,SearchInput,SkeletonRows} from '../components/ui/kit'
-import {actionLabel,fieldLabel,type Change} from '../lib/activity'
+import {actionLabel,changesOf,dayAfter,describeDetails,edmontonDayStart,fieldLabel} from '../lib/activity'
 import {formatDate,formatDateTime,formatTime} from '../lib/inventory'
 
 type Actor={id:string;name:string|null;email?:string}|{kind:'public'|'system'}
@@ -18,11 +18,6 @@ const zone='America/Edmonton'
 const types=[['records','Records'],['stock','Stock'],['requests','Requests'],['orders','Orders'],['access','Staff access'],['exports','Exports'],['retention','Retention'],['labels','Labels'],['notifications','Notifications'],['checks','Site checks']]
 const dayKey=(iso:string)=>new Date(iso).toLocaleDateString('en-CA',{timeZone:zone})
 const actionIcon=(a:string):IconName=>a.startsWith('stock.')?'swap':a.startsWith('request.')?'inbox':a.startsWith('staff.')||a.startsWith('notifications.')?'user':a.startsWith('export.')||a.startsWith('import.')?'file':a.startsWith('retention.')?'clock':'edit'
-/** A local day (YYYY-MM-DD) to ISO at local midnight, plus `plus` days. */
-const localMidnight=(day:string,plus=0)=>{const [y,m,d]=day.split('-').map(Number);return new Date(y,m-1,d+plus).toISOString()}
-const isChange=(v:unknown):v is Change=>!!v&&typeof v==='object'&&typeof (v as Change).field==='string'
-const changesOf=(details:unknown):Change[]|null=>{const c=(details as {changes?:unknown}|null)?.changes;return Array.isArray(c)?c.filter(isChange):null}
-
 export function Activity({params}:{params:URLSearchParams}){
  const {staff,rows,api,notify}=useWorkspace()
  const person=params.get('person')||'',type=params.get('type')||'',from=params.get('from')||'',to=params.get('to')||'',q=params.get('q')||'',record=params.get('record')||''
@@ -49,8 +44,8 @@ export function Activity({params}:{params:URLSearchParams}){
   if(type)p.set('type',type)
   if(record)p.set('record',record)
   if(q.trim())p.set('q',q.trim())
-  if(/^\d{4}-\d{2}-\d{2}$/.test(from))p.set('from',localMidnight(from))
-  if(/^\d{4}-\d{2}-\d{2}$/.test(to))p.set('to',localMidnight(to,1))
+  if(/^\d{4}-\d{2}-\d{2}$/.test(from))p.set('from',edmontonDayStart(from))
+  if(/^\d{4}-\d{2}-\d{2}$/.test(to))p.set('to',edmontonDayStart(dayAfter(to)))
   if(before)p.set('before',before)
   return 'activity'+(p.toString()?'?'+p:'')
  },[person,type,record,q,from,to])
@@ -76,26 +71,11 @@ export function Activity({params}:{params:URLSearchParams}){
  const today=dayKey(new Date().toISOString()),yesterday=dayKey(new Date(Date.now()-864e5).toISOString())
  const dayTitle=(k:string,iso:string)=>(k===today?'Today · ':k===yesterday?'Yesterday · ':'')+formatDate(iso)
 
- const value=(v:unknown):string=>{
-  if(v===null||v===undefined||v==='')return '—'
-  if(typeof v==='string')return v
-  if(typeof v==='number'||typeof v==='boolean')return String(v)
-  if(Array.isArray(v)&&v.every(x=>x&&typeof x==='object'&&'item' in x&&'quantity' in x))return v.map(l=>label((l as {item:unknown}).item)+' ×'+(l as {quantity:unknown}).quantity).join(', ')||'—'
-  return JSON.stringify(v)
- }
- const list=(v:unknown[])=>v.map(value).join(', ')
- const changeText=(c:Change)=>{
-  const f=fieldLabel(c.field)
-  if(c.added||c.removed){const parts=[c.added?.length?'+'+list(c.added):'',c.removed?.length?'−'+list(c.removed):''].filter(Boolean);return f+': '+parts.join(' ')}
-  if('before' in c||'after' in c)return f+': '+value(c.before)+' → '+value(c.after)
-  return f+' changed'
- }
  /** One line for the table and phone list. */
  const summary=(e:Entry):string=>{
   const d=e.details as Record<string,unknown>|null
   if(!d||typeof d!=='object')return 'No detail recorded'
-  const c=changesOf(d)
-  if(c)return c.length?c.map(changeText).join(' · '):'No changes'
+  if(changesOf(d)){const l=describeDetails(d,label);return l.length?l.join(' · '):'No changes'}
   if(e.action.startsWith('stock.')&&d.quantity!==undefined)return '×'+d.quantity+' · '+(d.location?label(d.location):'')+(d.destination?' → '+label(d.destination):'')
   const bits=Object.entries(d).filter(([,v])=>['string','number','boolean'].includes(typeof v)).slice(0,4).map(([k,v])=>fieldLabel(k)+': '+v)
   return bits.join(' · ')||'No detail recorded'
@@ -159,11 +139,11 @@ export function Activity({params}:{params:URLSearchParams}){
     </div>
    </>}
   </Panel>
-  {open&&<EntrySheet entry={open} name={name} summaryChanges={changesOf(open.details)} changeText={changeText} fallback={summary(open)} canHold={retention} holding={holding} onHold={()=>void toggleHold(open)} onClose={()=>setOpenId(null)}/>}
+  {open&&<EntrySheet entry={open} name={name} lines={describeDetails(open.details,label)} hasChanges={!!changesOf(open.details)} fallback={summary(open)} canHold={retention} holding={holding} onHold={()=>void toggleHold(open)} onClose={()=>setOpenId(null)}/>}
  </>
 }
 
-function EntrySheet({entry:e,name,summaryChanges,changeText,fallback,canHold,holding,onHold,onClose}:{entry:Entry;name:(a:Actor)=>string;summaryChanges:Change[]|null;changeText:(c:Change)=>string;fallback:string;canHold:boolean;holding:boolean;onHold:()=>void;onClose:()=>void}){
+function EntrySheet({entry:e,name,lines,hasChanges,fallback,canHold,holding,onHold,onClose}:{entry:Entry;name:(a:Actor)=>string;lines:string[];hasChanges:boolean;fallback:string;canHold:boolean;holding:boolean;onHold:()=>void;onClose:()=>void}){
  const who=name(e.actor),action=actionLabel(e.action,e.details)
  const detailed=e.details!==null&&e.details!==undefined
  return <Sheet open onOpenChange={o=>{if(!o)onClose()}} label={'Activity entry '+e.id} title={e.record?.label||action} chip={<><Icon name="clock" className="size-3.5"/>{action}</>}
@@ -172,7 +152,7 @@ function EntrySheet({entry:e,name,summaryChanges,changeText,fallback,canHold,hol
    {e.record?.kind==='item'?<button type="button" className={buttonClass('primary')} onClick={()=>navigate('catalogue',{id:e.record!.id})}>Open record</button>:<button type="button" className={buttonClass('ghost')} onClick={onClose}>Close</button>}</>}>
   <SheetSection label="What changed">
    {!detailed?<p className="text-[14px] text-muted">No detail recorded</p>
-   :summaryChanges?(summaryChanges.length===0?<p className="text-[14px] text-muted">No changes</p>:<ul className="divide-y divide-line">{summaryChanges.map((c,i)=><li key={i} className="py-1.5 text-[14px]">{'before' in c||'after' in c||c.added||c.removed?changeText(c):<>{fieldLabel(c.field)} changed <span className="text-muted">(value hidden)</span></>}</li>)}</ul>)
+   :hasChanges?(lines.length===0?<p className="text-[14px] text-muted">No changes</p>:<ul className="divide-y divide-line">{lines.map((l,i)=><li key={i} className="py-1.5 text-[14px]">{l}</li>)}</ul>)
    :<p className="text-[14px]">{fallback}</p>}
   </SheetSection>
   <SheetSection label="Entry">

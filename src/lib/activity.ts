@@ -61,3 +61,41 @@ export function actionLabel(action:string,details:unknown):string{
 }
 /** "lowStock" → "Low stock" */
 export const fieldLabel=(field:string)=>{const t=field.replace(/([a-z0-9])([A-Z])/g,'$1 $2').replace(/_/g,' ').toLowerCase();return t.charAt(0).toUpperCase()+t.slice(1)}
+
+const isChange=(v:unknown):v is Change=>!!v&&typeof v==='object'&&typeof (v as Change).field==='string'
+/** The `changes` list of a save/access entry, or null when the entry has none. */
+export const changesOf=(details:unknown):Change[]|null=>{const c=(details as {changes?:unknown}|null)?.changes;return Array.isArray(c)?c.filter(isChange):null}
+/** `label` names a record id (used for order lines). */
+export function formatValue(v:unknown,label:(id:unknown)=>string=String):string{
+ if(v===null||v===undefined||v==='')return '—'
+ if(typeof v==='string')return v
+ if(typeof v==='number'||typeof v==='boolean')return String(v)
+ if(Array.isArray(v)&&v.every(x=>x&&typeof x==='object'&&'item' in x&&'quantity' in x))return v.map(l=>label((l as {item:unknown}).item)+' ×'+(l as {quantity:unknown}).quantity).join(', ')||'—'
+ return JSON.stringify(v)
+}
+/** One line per change. A new record lists its hidden fields on a single "With:" line. */
+export function describeDetails(details:unknown,label?:(id:unknown)=>string):string[]{
+ const changes=changesOf(details)
+ if(!changes)return []
+ const created=(details as {created?:unknown}).created===true,list=(v:unknown[])=>v.map(x=>formatValue(x,label)).join(', '),hidden:string[]=[],lines:string[]=[]
+ for(const c of changes){
+  const f=fieldLabel(c.field)
+  if(c.added||c.removed)lines.push(f+': '+[c.added?.length?'+'+list(c.added):'',c.removed?.length?'−'+list(c.removed):''].filter(Boolean).join(' '))
+  else if('before' in c||'after' in c)lines.push(f+': '+(created&&!('before' in c)?formatValue(c.after,label):formatValue(c.before,label)+' → '+formatValue(c.after,label)))
+  else if(created)hidden.push(f)
+  else lines.push(f+' changed')
+ }
+ return hidden.length?[...lines,'With: '+hidden.join(', ')]:lines
+}
+
+const zone='America/Edmonton'
+/** The day after a YYYY-MM-DD date. */
+export const dayAfter=(date:string)=>{const [y,m,d]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10)}
+/** Midnight at the start of a YYYY-MM-DD day in Edmonton, as ISO with that date's UTC offset (−07:00 or −06:00). */
+export function edmontonDayStart(date:string):string{
+ const [y,m,d]=date.split('-').map(Number)
+ // Local midnight is always on the same side of the 2 a.m. change as UTC midnight of that date.
+ const part=new Intl.DateTimeFormat('en-CA',{timeZone:zone,timeZoneName:'longOffset'}).formatToParts(new Date(Date.UTC(y,m-1,d))).find(p=>p.type==='timeZoneName')!.value
+ const [,sign,hh,mm='00']=/GMT([+−-])(\d{1,2})(?::(\d{2}))?/.exec(part)??[,'-','7']
+ return `${date}T00:00:00${sign==='+'?'+':'-'}${hh.padStart(2,'0')}:${mm}`
+}

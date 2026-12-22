@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
+import {actionLabel,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('shows before and after for item fields that changed, and nothing else',()=>{
@@ -116,5 +116,39 @@ describe('fieldLabel',()=>{
   expect(fieldLabel('threshold')).toBe('Threshold')
   expect(fieldLabel('requestable')).toBe('Requestable')
   expect(fieldLabel('lowStockLevel')).toBe('Low stock level')
+ })
+})
+
+describe('describeDetails',()=>{
+ test('edits keep one line per change',()=>{
+  expect(describeDetails({created:false,changes:[{field:'group'},{field:'threshold',before:2,after:5},{field:'barcodes',added:['1'],removed:['2']}]}))
+   .toEqual(['Group changed','Threshold: 2 → 5','Barcodes: +1 −2'])
+ })
+ test('a new record lists hidden fields on one line',()=>{
+  expect(describeDetails({created:true,changes:[{field:'name'},{field:'phone'},{field:'lowStock'}]})).toEqual(['With: Name, Phone, Low stock'])
+ })
+ test('a new record shows values as Field: value, never an arrow',()=>{
+  expect(describeDetails({created:true,changes:[{field:'name',after:'Cap'},{field:'sku'},{field:'threshold',after:2}]}))
+   .toEqual(['Name: Cap','Threshold: 2','With: Sku'])
+ })
+ test('no changes or no details give no lines',()=>{
+  expect(describeDetails(null)).toEqual([])
+  expect(describeDetails({created:true,changes:[]})).toEqual([])
+  expect(describeDetails({quantity:1})).toEqual([])
+ })
+})
+
+describe('edmontonDayStart',()=>{
+ test('winter is UTC-7',()=>{expect(edmontonDayStart('2026-12-22')).toBe('2026-12-22T00:00:00-07:00')})
+ test('summer is UTC-6',()=>{expect(edmontonDayStart('2026-07-01')).toBe('2026-07-01T00:00:00-06:00')})
+ test('the offset follows the date across daylight saving',()=>{
+  expect(edmontonDayStart('2026-03-08')).toBe('2026-03-08T00:00:00-07:00')
+  expect(edmontonDayStart('2026-03-09')).toBe('2026-03-09T00:00:00-06:00')
+  expect(edmontonDayStart('2026-11-01')).toBe('2026-11-01T00:00:00-06:00')
+  expect(edmontonDayStart('2026-11-02')).toBe('2026-11-02T00:00:00-07:00')
+ })
+ test('dayAfter rolls over months and years',()=>{
+  expect(dayAfter('2026-12-31')).toBe('2027-01-01')
+  expect(dayAfter('2026-02-28')).toBe('2026-03-01')
  })
 })
