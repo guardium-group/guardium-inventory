@@ -6,12 +6,13 @@ import {can} from '../app/nav'
 import {href,replaceParams} from '../app/router'
 import {buttonClass,cn} from '../ui'
 import {Icon} from '../components/icons'
+import {History} from '../components/history'
 import {StatusBadge} from '../components/ui/badge'
 import {Sheet,SheetSection} from '../components/ui/sheet'
 import {Alert,EmptyState,FilterSelect,KeyValue,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
-import {Editor,EditorForm,movementNames} from '../workspace'
+import {Editor,EditorForm} from '../workspace'
 import {labelText,printLabel} from '../lib/labels'
-import {availableNow,formatDate,itemBalances,isLowStock,lookupCode,relativeTime,stockStatus} from '../lib/inventory'
+import {availableNow,itemBalances,isLowStock,lookupCode,stockStatus} from '../lib/inventory'
 
 type StockFilter='all'|'low'|'out'|'inspection'
 type Tab='stock'|'location'|'manufacturer'|'reason'|'asset'
@@ -29,7 +30,7 @@ async function decodePhoto(file:File){
 }
 
 export function Catalogue({params}:{params:URLSearchParams}){
- const ws=useWorkspace(),{staff,rows,stock,movements,status,movementAccess,api,save,notify}=ws
+ const ws=useWorkspace(),{staff,rows,stock,status,api,save,notify}=ws
  const inventory=can(staff,'inventory')
  const tab=(params.get('tab')||'stock') as Tab,filter=(params.get('stock')||'all') as StockFilter
  const q=params.get('q')||'',category=params.get('category')||'',size=params.get('size')||'',location=params.get('location')||''
@@ -118,7 +119,7 @@ export function Catalogue({params}:{params:URLSearchParams}){
    </SheetSection>
    <SheetSection label="Details"><KeyValue rows={[['SKU',<span className="font-mono text-[13px]">{open.item.data.sku}</span>],['Request form',open.item.data.requestable?'Available to employees':'Hidden'],['Tracking',open.item.data.serialized?'Individual assets':'Quantity']]}/></SheetSection>
    {open.item.data.serialized&&<SheetSection label="Assets">{rows.filter(r=>r.kind==='asset'&&r.data.item===open.item.id).map(a=><div key={a.id} className="flex min-h-10 items-center justify-between text-[14px]"><span className="font-mono">{a.data.tag}</span><StatusBadge value={a.data.status==='available'?'ok':a.data.status==='inspection'?'inspection':'open'} label={a.data.status||'new'}/></div>)}</SheetSection>}
-   {movementAccess&&<SheetSection label="Recent movements">{(()=>{const list=movements.filter(m=>m.item===open.item.id).slice(0,6);return list.length===0?<p className="text-[14px] text-muted">No recent movements.</p>:<ul className="divide-y divide-line">{list.map(m=><li key={m.id} className="flex min-h-10 items-center justify-between gap-3 text-[13.5px]"><span>{movementNames[m.kind]} <span className="num">{m.quantity}</span>{m.employee?<span className="text-muted"> · {rows.find(r=>r.id===m.employee)?.data.name}</span>:null}</span><span className="text-muted" title={formatDate(m.created_at)}>{relativeTime(m.created_at)}</span></li>)}</ul>})()}</SheetSection>}
+   <History recordId={open.item.id} kind="item"/>
   </Sheet>}
   {editing&&inventory&&<Sheet open onOpenChange={o=>{if(!o)set({edit:null})}} title={editingItem?'Edit '+editingItem.data.name:'Add item'} chip={<><Icon name="package" className="size-3.5"/>{editingItem?editingItem.data.sku:'New SKU'}</>} label={editingItem?'Edit item':'Add item'}>
    <div className="px-5 py-4"><EditorForm kind="item" staff={staff} api={api} rows={rows} save={save} editing={editingItem} onDone={()=>set({edit:null})}/></div>

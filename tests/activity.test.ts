@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
+import {actionLabel,mergeHistory,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('shows before and after for item fields that changed, and nothing else',()=>{
@@ -150,5 +150,18 @@ describe('edmontonDayStart',()=>{
  test('dayAfter rolls over months and years',()=>{
   expect(dayAfter('2026-12-31')).toBe('2027-01-01')
   expect(dayAfter('2026-02-28')).toBe('2026-03-01')
+ })
+})
+
+describe('mergeHistory',()=>{
+ const m=(id:string,created_at:string)=>({id,created_at}),e=(id:string,at:string)=>({id,at})
+ test('merges movements and record changes, newest first, and keeps the limit',()=>{
+  const out=mergeHistory([m('m1','2026-12-01T10:00:00Z'),m('m2','2026-12-03T10:00:00Z')],[e('a1','2026-12-02T10:00:00Z'),e('a2','2026-12-04T10:00:00Z')],3)
+  expect(out.map(x=>x.at)).toEqual(['2026-12-04T10:00:00Z','2026-12-03T10:00:00Z','2026-12-02T10:00:00Z'])
+  expect(out.map(x=>x.kind)).toEqual(['change','movement','change'])
+ })
+ test('handles an empty list on either side',()=>{
+  expect(mergeHistory([],[],5)).toEqual([])
+  expect(mergeHistory([m('m1','2026-12-01T10:00:00Z')],[],5)).toHaveLength(1)
  })
 })

@@ -99,3 +99,10 @@ export function edmontonDayStart(date:string):string{
  const [,sign,hh,mm='00']=/GMT([+−-])(\d{1,2})(?::(\d{2}))?/.exec(part)??[,'-','7']
  return `${date}T00:00:00${sign==='+'?'+':'-'}${hh.padStart(2,'0')}:${mm}`
 }
+
+export type HistoryLine<M,E>={kind:'movement';at:string;key:string;movement:M}|{kind:'change';at:string;key:string;entry:E}
+/** Movements and record changes on one list, newest first. */
+export function mergeHistory<M extends {id:string;created_at:string},E extends {id:string;at:string}>(movements:M[],entries:E[],limit:number):HistoryLine<M,E>[]{
+ const lines:HistoryLine<M,E>[]=[...movements.map((movement):HistoryLine<M,E>=>({kind:'movement',at:movement.created_at,key:'m'+movement.id,movement})),...entries.map((entry):HistoryLine<M,E>=>({kind:'change',at:entry.at,key:'a'+entry.id,entry}))]
+ return lines.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,limit)
+}
