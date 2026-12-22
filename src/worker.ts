@@ -7,11 +7,13 @@ import { z } from 'zod'
 import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
+import { describeAccess,describeChange } from './lib/activity'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
 type Row={id:string;kind:string;data:Record<string,any>;created_at:string;updated_at:string;closed_at:string|null}
 type Db=ReturnType<typeof drizzle>
+type Access={active:boolean;permissions:string[];sites:string[];name:string|null}
 type Tx=Parameters<Parameters<Db['transaction']>[0]>[0]
 const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff}}>()
 class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400){super(message)}}
@@ -40,8 +42,8 @@ async function add(db:Db|Tx,kind:string,data:unknown){
  const [r]=await db.execute<{id:string}>(sql`insert into inventory.records(kind,data) values(${kind},${j(data)}::jsonb) returning id`)
  return r.id
 }
-async function audit(db:Db|Tx,s:Staff,action:string,id:string|null=null){
- await db.execute(sql`insert into inventory.audit(actor,action,record) values(${s.id},${action},${id})`)
+async function audit(db:Db|Tx,s:Staff|null,action:string,id:string|null=null,details?:unknown){
+ await db.execute(sql`insert into inventory.audit(actor,action,record,details) values(${s?.id??null},${action},${id},${details===undefined?null:j(details)}::jsonb)`)
 }
 async function claim(tx:Tx,id:string,s:Staff,action:string){
  const r=await tx.execute(sql`insert into inventory.commands(id,actor,action) values(${id},${s.id},${action}) on conflict do nothing returning id`)
@@ -130,7 +132,7 @@ app.get('/api/staff/me',c=>c.json(c.var.staff))
 app.get('/api/staff/accounts',async c=>{if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403);return c.json(await c.var.db.execute(sql`select * from inventory.staff order by email`))})
 app.post('/api/staff/accounts',async c=>{
  if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403)
- const b=z.object({id:uuid.optional(),email:z.email(),active:z.boolean(),permissions:z.array(z.enum(permissionNames)),sites:z.array(uuid)}).parse(await c.req.json())
+ const b=z.object({id:uuid.optional(),email:z.email(),active:z.boolean(),permissions:z.array(z.enum(permissionNames)),sites:z.array(uuid),name:z.string().trim().max(80).optional()}).parse(await c.req.json())
  if(b.id===c.var.staff.id||(!c.var.staff.superadmin&&b.permissions.includes('admin')))throw new Fault('Account change is restricted',403)
  let id=b.id
  const initial=b.id?null:temporaryCredentials()
@@ -141,8 +143,10 @@ app.post('/api/staff/accounts',async c=>{
   id=created.data.user.id
  }
  await c.var.db.transaction(async tx=>{
-  await tx.execute(sql`insert into inventory.staff(id,email,active,permissions,sites) values(${id},${b.email},${b.active},array(select jsonb_array_elements_text(${j(b.permissions)}::jsonb)),array(select jsonb_array_elements_text(${j(b.sites)}::jsonb)::uuid)) on conflict(id) do update set active=excluded.active,permissions=excluded.permissions,sites=excluded.sites where not inventory.staff.superadmin`)
-  await audit(tx,c.var.staff,'staff.access',id)
+  const [previous]=await tx.execute<Access>(sql`select active,permissions,sites,name from inventory.staff where id=${id} for update`)
+  const named=b.name!==undefined
+  const [next]=await tx.execute<Access>(sql`insert into inventory.staff(id,email,active,permissions,sites,name) values(${id},${b.email},${b.active},array(select jsonb_array_elements_text(${j(b.permissions)}::jsonb)),array(select jsonb_array_elements_text(${j(b.sites)}::jsonb)::uuid),${b.name||null}) on conflict(id) do update set active=excluded.active,permissions=excluded.permissions,sites=excluded.sites,name=case when ${named} then excluded.name else inventory.staff.name end where not inventory.staff.superadmin returning active,permissions,sites,name`)
+  if(next)await audit(tx,c.var.staff,'staff.access',id,{created:!previous,changes:describeAccess(previous??null,next)})
  })
  return c.json(initial?{id,temporaryPassword:initial.password,expiresAt:initial.metadata.guardium_temporary_password_until}:{id})
 })
@@ -187,7 +191,7 @@ app.post('/api/staff/records/:kind',async c=>{
   if(kind==='terms'){await tx.execute(sql`select pg_advisory_xact_lock(511)`);await tx.execute(sql`update inventory.records set closed_at=now() where kind='terms' and closed_at is null`)}
   if(kind==='order'){const order=schemas.order.parse(data);await row(tx,order.supplier,'supplier');for(const l of order.lines)await row(tx,l.item,'item')}
   if(kind==='asset'){const asset=schemas.asset.parse(data);if(!(await row(tx,asset.item,'item',true)).data.serialized)throw new Fault('Select a SKU configured for individual asset tracking')}
-  if(!b.id)return add(tx,kind,data)
+  if(!b.id){const created=await add(tx,kind,data);await audit(tx,c.var.staff,kind+'.save',created,{created:true,changes:describeChange(kind,null,data)});return created}
   if(['terms','asset','order'].includes(kind))throw new Fault('This record cannot be edited directly')
   const current=await row(tx,b.id,kind,true)
   if(kind==='item'&&Boolean(current.data.serialized)!==schemas.item.parse(data).serialized){
@@ -195,9 +199,9 @@ app.post('/api/staff/records/:kind',async c=>{
    if(used.length)throw new Fault('Create a separate SKU to change tracking after stock or asset records exist',409)
   }
   await tx.execute(sql`update inventory.records set data=${j(data)}::jsonb,updated_at=now() where id=${b.id}`)
+  await audit(tx,c.var.staff,kind+'.save',b.id,{created:false,changes:describeChange(kind,current.data,data)})
   return b.id
  })
- await audit(c.var.db,c.var.staff,kind+'.save',id)
  return c.json({id})
 })
 app.post('/api/staff/requests/:id',async c=>{
@@ -441,4 +445,5 @@ app.onError((e,c)=>{
  return c.json({error:'Operation could not be completed'},500)
 })
 app.notFound(c=>c.json({error:'Endpoint not found'},404))
+export {app}
 export default {fetch:app.fetch,scheduled:(_event:unknown,env:Env,context:{waitUntil(promise:Promise<unknown>):void})=>context.waitUntil(expire(env))}

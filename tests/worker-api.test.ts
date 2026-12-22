@@ -5,7 +5,7 @@ import {afterAll,beforeAll,beforeEach,describe,expect,test,vi} from 'vitest'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
 import {PGLiteSocketServer} from '@electric-sql/pglite-socket'
-import worker from '../src/worker'
+import worker,{app} from '../src/worker'
 
 const SUPABASE='https://test-project.supabase.co'
 const id=(group:number,n:number)=>`${group}0000000-0000-4000-8000-${String(n).padStart(12,'0')}`
@@ -65,6 +65,10 @@ beforeAll(async()=>{
    const claims=JSON.parse(Buffer.from(auth.replace(/^Bearer /,'').split('.')[1]||'e30','base64url').toString())
    if(!claims.sub||claims.sub===S.rejected)return Response.json({code:401,msg:'invalid JWT'},{status:401})
    return Response.json({id:claims.sub,aud:'authenticated',role:'authenticated',app_metadata:claims.app_metadata,user_metadata:{},created_at:'2026-11-30T00:00:00Z'})
+  }
+  if(url===SUPABASE+'/auth/v1/admin/users'&&init?.method==='POST'){
+   const sent=JSON.parse(String(init.body))
+   return Response.json({id:crypto.randomUUID(),email:sent.email,app_metadata:sent.app_metadata??{},user_metadata:{},aud:'authenticated',created_at:'2026-12-22T00:00:00Z'})
   }
   if(url.startsWith('https://challenges.cloudflare.com/turnstile/'))return Response.json({success:turnstileOk,hostname:'staff.guardiumsecurity.com'})
   return realFetch(input as RequestInfo,init)
@@ -245,5 +249,66 @@ describe('exports and retention',()=>{
   const expiry=async(rid:string)=>new Date((await q<{expires:string}>('select expires from inventory.expiry where id=$1',[rid]))[0].expires).toISOString()
   expect(await expiry(open.id)).toBe('2026-02-01T12:00:00.000Z')
   expect(await expiry(closed.id)).toBe('2026-06-01T12:00:00.000Z')
+ })
+})
+
+describe('activity log: records and accounts',()=>{
+ const boots=(threshold:number)=>({name:'Test boots',sku:'TEST-BOOTS',size:'10',manufacturer:'',category:'site',threshold,requestable:false,serialized:false})
+ const auditRows=(record:string,action:string)=>q<{actor:string|null;details:any}>('select actor,details from inventory.audit where record=$1 and action=$2 order by id',[record,action])
+ const count=async(action:string)=>Number((await q('select count(*) n from inventory.audit where action=$1',[action]))[0].n)
+ test('an item edit is logged with its field changes',async()=>{
+  expect((await api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(0)}})).status).toBe(200)
+  const before=(await auditRows(R.boots,'item.save')).length
+  expect((await api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(3)}})).status).toBe(200)
+  const rows=await auditRows(R.boots,'item.save')
+  expect(rows).toHaveLength(before+1)
+  expect(rows[before]).toMatchObject({actor:S.issuer,details:{created:false,changes:[{field:'threshold',before:0,after:3}]}})
+ })
+ test('a new employee logs field names only',async()=>{
+  const res=await api('staff/records/employee',{as:S.manager,body:{data:{name:'Zed Unique',phone:'780-555-0177',number:'T7777',group:'Static guards',ended:null}}})
+  expect(res.status).toBe(200)
+  const [created]=await q<{id:string}>(`select id from inventory.records where kind='employee' and data->>'number'='T7777'`)
+  const [log]=await auditRows(created.id,'employee.save')
+  expect(log.details.created).toBe(true)
+  expect(log.details.changes.length).toBeGreaterThan(0)
+  for(const change of log.details.changes)expect(Object.keys(change)).toEqual(['field'])
+  expect(JSON.stringify(log.details)).not.toContain('Zed Unique')
+ })
+ test('a refused save writes nothing',async()=>{
+  const before=await count('item.save')
+  expect((await api('staff/records/item',{as:S.approver,body:{id:R.boots,data:boots(5)}})).status).toBe(403)
+  expect(await count('item.save')).toBe(before)
+ })
+ test('a failing log insert rolls the save back',async()=>{
+  const before=await count('item.save')
+  await q(`alter table inventory.audit add constraint test_no_item_save check (action <> 'item.save') not valid`)
+  try{
+   expect((await api('staff/records/item',{as:S.issuer,body:{id:R.boots,data:boots(9)}})).status).toBe(500)
+  }finally{await q('alter table inventory.audit drop constraint test_no_item_save')}
+  expect((await q('select data from inventory.records where id=$1',[R.boots]))[0].data.threshold).toBe(3)
+  expect(await count('item.save')).toBe(before)
+ })
+ test('account changes are logged without the email, and a missing name keeps the stored one',async()=>{
+  const email='new@example.test'
+  const made=await api('staff/accounts',{as:S.manager,body:{email,active:true,permissions:['issue'],sites:[],name:'K. Osei'}})
+  expect(made.status).toBe(200)
+  const [first]=await auditRows(made.body.id,'staff.access')
+  expect(first.details).toEqual({created:true,changes:[{field:'active',after:true},{field:'permissions',added:['issue'],removed:[]},{field:'name'}]})
+  expect(JSON.stringify(first.details)).not.toContain(email)
+  expect((await api('staff/accounts',{as:S.manager,body:{id:made.body.id,email,active:true,permissions:['issue','inventory'],sites:[]}})).status).toBe(200)
+  const rows=await auditRows(made.body.id,'staff.access')
+  expect(rows[1].details).toEqual({created:false,changes:[{field:'permissions',added:['inventory'],removed:[]}]})
+  const list=await api('staff/accounts',{as:S.manager})
+  expect(list.body.find((a:any)=>a.id===made.body.id)).toMatchObject({name:'K. Osei'})
+ })
+ test('name rules: blank becomes null, 81 characters is refused',async()=>{
+  const made=await api('staff/accounts',{as:S.manager,body:{email:'blank@example.test',active:true,permissions:[],sites:[],name:'  '}})
+  expect(made.status).toBe(200)
+  const list=await api('staff/accounts',{as:S.manager})
+  expect(list.body.find((a:any)=>a.id===made.body.id).name).toBeNull()
+  expect((await api('staff/accounts',{as:S.manager,body:{email:'long@example.test',active:true,permissions:[],sites:[],name:'x'.repeat(81)}})).status).toBe(400)
+ })
+ test('app is a named export',()=>{
+  expect(app.routes.some(r=>r.method==='POST'&&r.path==='/api/staff/records/:kind')).toBe(true)
  })
 })
