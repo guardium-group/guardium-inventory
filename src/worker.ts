@@ -325,7 +325,7 @@ app.post('/api/staff/movements',async c=>{
    for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
   }else await updateBalance(tx,b.item,b.location,a,i)
   await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
-  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item,location:b.location,destination:b.destination,quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
+  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
  })
  return c.json({ok:true})
 })

@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep, dirname } from 'node:path'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { z } from 'zod'
 import { buildDataset, roles, staffFor, ids, NOW } from '../tests/fixtures/synthetic.mjs'
 
 const movementKinds = ['receive', 'issue', 'return', 'clear', 'discard', 'consume', 'increase', 'decrease', 'transfer', 'lost', 'damaged']
@@ -21,12 +22,20 @@ const stockDelta = (kind, q) => {
 const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
 const actionMatches = (action, pats) => pats.some((x) => (x.startsWith('%') ? action.endsWith(x.slice(1)) : x.endsWith('%') ? action.startsWith(x.slice(0, -1)) : action === x))
 const shortId = (prefix, id) => prefix + '-' + id.replace(/-/g, '').slice(-4).toUpperCase()
-// Mirrors describeChange in src/lib/activity.ts: values only for item and location, field names for everything else.
+// Mirrors describeChange in src/lib/activity.ts (a small JS copy: keep the two in step). Values only for item, location, manufacturer, reason and asset
+// (all fields) and order (lines and status); field names for everything else. gps is never listed; plain arrays give {added, removed}.
+const canon = (x) => JSON.stringify(x, (_, y) => (y && typeof y === 'object' && !Array.isArray(y) ? Object.fromEntries(Object.keys(y).sort().map((k) => [k, y[k]])) : y))
+const plain = (x) => Array.isArray(x) && x.every((y) => y === null || ['string', 'number', 'boolean'].includes(typeof y))
+const arrayDiff = (b, a) => ({ added: a.filter((x) => !b.includes(x)), removed: b.filter((x) => !a.includes(x)) })
 const describeChange = (kind, before, after) => {
-  const old = before ?? {}
-  return [...Object.keys(after), ...Object.keys(old).filter((k) => !(k in after))]
-    .filter((f) => f !== 'gps' && JSON.stringify(old[f]) !== JSON.stringify(after[f]))
-    .map((field) => (['item', 'location'].includes(kind) ? { field, before: old[field], after: after[field] } : { field }))
+  const old = before ?? {}, fields = [...Object.keys(after), ...Object.keys(old).filter((k) => !(k in after))]
+  const shows = (f) => ['item', 'location', 'manufacturer', 'reason', 'asset'].includes(kind) || (kind === 'order' && (f === 'lines' || f === 'status'))
+  return fields.filter((f) => f !== 'gps' && canon(old[f]) !== canon(after[f])).map((field) => {
+    if (!shows(field)) return { field }
+    const b = old[field], a = after[field]
+    if ((plain(b) || b === undefined) && (plain(a) || a === undefined) && (b !== undefined || a !== undefined) && (Array.isArray(b) || Array.isArray(a))) return { field, ...arrayDiff(b ?? [], a ?? []) }
+    return { field, ...(b !== undefined && { before: b }), ...(a !== undefined && { after: a }) }
+  })
 }
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
@@ -41,6 +50,8 @@ const v = {
   bool: (x, p) => (typeof x === 'boolean' ? x : bad(p, 'Invalid input: expected boolean')),
   int: (x, p, min = 0, max = 1e9) => (Number.isInteger(x) && x >= min && x <= max ? x : bad(p, 'Invalid input: expected integer')),
   date: (x, p) => (x === null || (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) ? x : bad(p, 'Invalid ISO date')),
+  // The worker's z.iso.datetime({ offset: true }): a date-time with Z or a +hh:mm offset.
+  datetime: (x, p) => (typeof x === 'string' && z.iso.datetime({ offset: true }).safeParse(x).success ? x : bad(p, 'Invalid ISO datetime')),
   oneOf: (x, p, list) => (list.includes(x) ? x : bad(p, 'Invalid option')),
   obj: (x, p) => (x && typeof x === 'object' && !Array.isArray(x) ? x : bad(p, 'Invalid input: expected object')),
   arr: (x, p, min, max) => (Array.isArray(x) && x.length >= min && x.length <= max ? x : bad(p, 'Invalid input: expected array')),
@@ -292,7 +303,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     if (q.type !== undefined) out.type = v.oneOf(q.type, 'type', Object.keys(activityTypes))
     if (q.record !== undefined) out.record = v.uuid(q.record, 'record').toLowerCase()
     if (q.q !== undefined) out.q = q.q.length <= 100 ? q.q.toLowerCase() : bad('q', 'Invalid string: at most 100 characters')
-    for (const k of ['from', 'to']) if (q[k] !== undefined) out[k] = Number.isNaN(Date.parse(q[k])) ? bad(k, 'Invalid ISO datetime') : Date.parse(q[k])
+    for (const k of ['from', 'to']) if (q[k] !== undefined) out[k] = Date.parse(v.datetime(q[k], k))
     if (q.before !== undefined) out.before = /^\d{1,18}$/.test(q.before) ? Number(q.before) : bad('before', 'Invalid string: must match pattern')
     if (q.limit !== undefined) out.limit = v.int(Number(q.limit), 'limit', 1, 200)
     return out
@@ -335,7 +346,10 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       return !(p.from !== undefined && at < p.from) && !(p.to !== undefined && at >= p.to) && !(p.before !== undefined && a.id >= p.before)
     }).sort((x, y) => y.a.id - x.a.id).slice(0, p.limit)
     const entries = rows.map(({ a, item, t, actor }) => {
-      const rid = item ?? a.record, due = new Date(a.created_at); due.setUTCFullYear(due.getUTCFullYear() + 1)
+      const rid = item ?? a.record, due = new Date(a.created_at)
+      // Postgres `+ interval '1 year'` maps 29 February to 28 February; setUTCFullYear alone would give 1 March.
+      if (due.getUTCMonth() === 1 && due.getUTCDate() === 29) due.setUTCDate(28)
+      due.setUTCFullYear(due.getUTCFullYear() + 1)
       // A staff.* entry's record is a staff account: its name, else (admins only) its email.
       const ts = a.action.startsWith('staff.') && a.record ? state.accounts.find((x) => x.id === a.record) : undefined
       const staffRecord = ts ? { id: ts.id, kind: 'staff', label: ts.name || (admin && ts.email) || 'Staff account' } : { id: a.record, kind: null, label: 'Removed account' }
@@ -427,7 +441,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       } else updateBalance(b.item, b.location, a, i)
       const details = JSON.parse(JSON.stringify({ reason: b.reason, condition: b.condition, terms: b.terms, signature: b.signature, accepted: b.accepted, order: b.order, request: b.request, asset: b.asset }))
       state.movements.unshift({ id: b.id, item: b.item, location: b.location, destination: b.destination ?? null, employee: b.employee ?? null, actor: s.id, kind: b.kind, quantity: b.quantity, details, created_at: nowIso() })
-      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item, location: b.location, destination: b.destination, quantity: b.quantity, request: b.request, order: b.order, asset: b.asset })))
+      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item.toLowerCase(), location: b.location.toLowerCase(), destination: b.destination?.toLowerCase(), quantity: b.quantity, request: b.request, order: b.order, asset: b.asset })))
     })
     return { ok: true }
   })
@@ -473,8 +487,11 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   })
   staffRoute('GET', '/api/staff/push/key', () => ({ publicKey: undefined }))
   staffRoute('POST', '/api/staff/push/subscribe', () => { throw new Fault('Browser notifications are not configured', 503) })
-  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }) => {
+  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }, s) => {
     if (!body || typeof body.endpoint !== 'string') bad('endpoint', 'Invalid URL')
+    // As the worker: an entry only when this person's subscription was actually removed. (Subscribing is refused here, so the map starts empty.)
+    state.pushSubscriptions ??= new Map()
+    if (state.pushSubscriptions.get(body.endpoint) === s.id) { state.pushSubscriptions.delete(body.endpoint); audit(s, 'notifications.off') }
     return { ok: true }
   })
 
@@ -509,7 +526,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     if (!exportAllowed(s, b.kind)) throw new Fault('Permission required', 403)
     if (b.kind === 'check' || b.kind === 'gps') { if (!siteAccess(s, find(b.id, 'check').data.site)) throw new Fault('Site access required', 403) }
     state.holds[b.id + ':' + b.kind] = b.hold
-    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id)
+    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id, { kind: b.kind, id: b.id })
     return { ok: true }
   })
   const csvCell = (value) => {
@@ -538,7 +555,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         return [{ ...r, data: b.includeGps ? { ...report, gps } : report }]
       })
     }
-    audit(s, 'export.' + b.kind, b.id ?? null)
+    audit(s, 'export.' + b.kind, b.id ?? null, { expiryOnly: b.expiryOnly, includeGps: b.includeGps, record: b.id ?? null, rows: data.length })
     return { filename: 'guardium-' + b.kind + '.csv', csv: toCsv(data), records: b.id ? data : undefined }
   })
   staffRoute('POST', '/api/staff/import/employees', ({ body }, s) => {
@@ -557,7 +574,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         if (state.records.some((r) => r.kind === 'employee' && (r.data.name.toLowerCase() === e.name.toLowerCase() || (e.phone !== '' && digits(r.data.phone) === digits(e.phone))))) throw new Fault('Resolve possible employee duplicate on row ' + e.row, 409)
         add('employee', { name: e.name, phone: e.phone, number: '', group: e.section, ended: null }); n++
       }
-      audit(s, 'import.employees')
+      audit(s, 'import.employees', null, { rows: n })
       return n
     })
     return { count }
