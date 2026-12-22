@@ -387,7 +387,7 @@ Each release gets its own short design and sign-off. All of them reuse the scann
    1. PR into `main` (merging does not deploy).
    2. The owner applies migration `202612220001` to production.
    3. The owner deploys with `npm run deploy`.
-   4. Add staff names in Settings → Accounts.
+   4. Add staff names in Settings → Accounts. Superadmin accounts (including your own) cannot be changed there, by design, so set their names in the same SQL session as the migration: `update inventory.staff set name = 'Your Name' where email = 'you@…';`. Until a superadmin has a name, the Activity page shows their email and History shows "by a staff member".
    5. Check one item edit in Activity.
 2. **Release 1.**
    1. PR, merge, deploy. The CSP change ships with it.
