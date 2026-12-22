@@ -312,3 +312,74 @@ describe('activity log: records and accounts',()=>{
   expect(app.routes.some(r=>r.method==='POST'&&r.path==='/api/staff/records/:kind')).toBe(true)
  })
 })
+
+describe('activity log: every write',()=>{
+ const entries=(action:string,where='true',params:unknown[]=[])=>q<{actor:string|null;record:string|null;details:any}>(`select actor,record,details from inventory.audit where action=$1 and ${where} order by id`,[action,...params])
+ const count=async(action:string)=>Number((await q('select count(*) n from inventory.audit where action=$1',[action]))[0].n)
+ test('a public request is logged with a null actor and field names only',async()=>{
+  turnstileOk=true
+  const created=await api('public/requests',{body:{name:'Quincy Logged',phone:'780-555-0188',signature:'Quincy Logged',token:'t',lines:[{item:R.shirt,quantity:1}]}})
+  expect(created.status).toBe(201)
+  const [log]=await entries('request.submitted','record=$2',[created.body.id])
+  expect(log.actor).toBeNull()
+  expect(log.details.created).toBe(true)
+  expect(log.details.changes.length).toBeGreaterThan(0)
+  for(const change of log.details.changes)expect(Object.keys(change)).toEqual(['field'])
+  expect(JSON.stringify(log)).not.toContain('Quincy')
+ })
+ test('an issue is logged without the employee, and a replay adds nothing',async()=>{
+  await q('update inventory.stock set available=5 where item=$1 and location=$2',[R.shirt,R.loc])
+  const body=issue()
+  expect((await api('staff/movements',{as:S.issuer,body})).status).toBe(200)
+  const [log]=await entries('stock.issue','record=$2',[body.id])
+  expect(log.actor).toBe(S.issuer)
+  expect(log.details).toEqual({item:R.shirt,location:R.loc,quantity:1})
+  expect(JSON.stringify(log.details)).not.toContain(R.jordan)
+  expect((await api('staff/movements',{as:S.issuer,body})).status).toBe(200)
+  expect(await entries('stock.issue','record=$2',[body.id])).toHaveLength(1)
+ })
+ describe('push',()=>{
+  const sub=(n:string)=>({endpoint:'https://fcm.googleapis.com/fcm/send/'+n,keys:{p256dh:'A'.repeat(87),auth:'B'.repeat(22)}})
+  const vapid=['VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','VAPID_SUBJECT']
+  test('subscribe and unsubscribe are logged without the endpoint; an unknown endpoint logs nothing',async()=>{
+   for(const k of vapid)env[k]='dummy'
+   try{
+    const on=await count('notifications.on'),off=await count('notifications.off')
+    const mine=sub('abc')
+    expect((await api('staff/push/subscribe',{as:S.supervisor,body:mine})).status).toBe(200)
+    expect(await count('notifications.on')).toBe(on+1)
+    const [log]=(await entries('notifications.on','actor=$2',[S.supervisor])).slice(-1)
+    expect(log).toMatchObject({actor:S.supervisor,record:null,details:null})
+    expect((await api('staff/push/unsubscribe',{as:S.supervisor,body:{endpoint:sub('unknown').endpoint}})).status).toBe(200)
+    expect(await count('notifications.off')).toBe(off)
+    expect((await api('staff/push/unsubscribe',{as:S.supervisor,body:{endpoint:mine.endpoint}})).status).toBe(200)
+    expect(await count('notifications.off')).toBe(off+1)
+    expect(JSON.stringify(await q('select * from inventory.audit where action like $1',['notifications.%']))).not.toContain('fcm.googleapis.com')
+   }finally{for(const k of vapid)delete env[k]}
+  })
+ })
+ test('hold, export and import carry their details',async()=>{
+  expect((await api('staff/retention/hold',{as:S.manager,body:{kind:'employee',id:R.lee,hold:true}})).status).toBe(200)
+  expect((await entries('retention.hold','record=$2',[R.lee])).slice(-1)[0].details).toEqual({kind:'employee',id:R.lee})
+  const out=await api('staff/export',{as:S.exporter,body:{kind:'employee',expiryOnly:false,includeGps:false}})
+  expect(out.status).toBe(200)
+  const rows=out.body.csv.trim().split('\n').length-1
+  expect((await entries('export.employee','actor=$2',[S.exporter])).slice(-1)[0].details).toEqual({expiryOnly:false,includeGps:false,record:null,rows})
+  const batch='a'.repeat(64)
+  expect((await api('staff/import/employees',{as:S.manager,body:{batch,entries:[{row:1,name:'Imported One',phone:'',section:'Static guards'},{row:2,name:'Imported Two',phone:'',section:'Static guards'}]}})).body).toEqual({count:2})
+  expect((await entries('import.employees')).slice(-1)[0].details).toEqual({rows:2})
+ })
+ test('a failing log insert rolls the movement back',async()=>{
+  await q('update inventory.stock set available=5 where item=$1 and location=$2',[R.shirt,R.loc])
+  await q(`alter table inventory.audit add constraint test_no_issue check (action <> 'stock.issue') not valid`)
+  try{
+   expect((await api('staff/movements',{as:S.issuer,body:issue()})).status).toBe(500)
+  }finally{await q('alter table inventory.audit drop constraint test_no_issue')}
+  expect((await available()).available).toBe(5)
+ })
+ test('route guard: every write route is known',()=>{
+  const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
+  // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add a test above, then add it here.
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+ })
+})

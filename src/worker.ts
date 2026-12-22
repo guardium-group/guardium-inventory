@@ -7,13 +7,12 @@ import { z } from 'zod'
 import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
-import { describeAccess,describeChange } from './lib/activity'
+import { describeAccess,describeChange,type Access } from './lib/activity'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
 type Row={id:string;kind:string;data:Record<string,any>;created_at:string;updated_at:string;closed_at:string|null}
 type Db=ReturnType<typeof drizzle>
-type Access={active:boolean;permissions:string[];sites:string[];name:string|null}
 type Tx=Parameters<Parameters<Db['transaction']>[0]>[0]
 const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff}}>()
 class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400){super(message)}}
@@ -81,7 +80,9 @@ app.post('/api/public/requests',async c=>{
  const id=await c.var.db.transaction(async tx=>{
   if(new Set(b.lines.map(l=>l.item)).size!==b.lines.length)throw new Fault('Combine duplicate item lines')
   for(const l of b.lines){const r=await row(tx,l.item,'item');if(!r.data.requestable||r.data.category!=='uniform')throw new Fault('Item is unavailable for requests')}
-  return add(tx,'request',{...data,status:'pending',issued:{}})
+  const record={...data,status:'pending',issued:{}},created=await add(tx,'request',record)
+  await audit(tx,null,'request.submitted',created,{created:true,changes:describeChange('request',null,record)})
+  return created
  })
  await notify(c.var.db,c.env,['approve']).catch(()=>undefined)
  return c.json({id},201)
@@ -283,7 +284,7 @@ app.post('/api/staff/movements',async c=>{
    for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
   }else await updateBalance(tx,b.item,b.location,a,i)
   await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
-  await audit(tx,s,'stock.'+b.kind,b.id)
+  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item,location:b.location,destination:b.destination,quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
  })
  return c.json({ok:true})
 })
@@ -331,13 +332,19 @@ app.get('/api/staff/push/key',c=>c.json({publicKey:pushSettings(c.env)?.publicKe
 app.post('/api/staff/push/subscribe',async c=>{
  if(!pushSettings(c.env))throw new Fault('Browser notifications are not configured',503)
  const sub=subscriptionSchema.parse(await c.req.json()),s=c.var.staff
- await c.var.db.execute(sql`insert into inventory.push_subscriptions(endpoint,staff_id,subscription) values(${sub.endpoint},${s.id},${j(sub)}::jsonb)
- on conflict(endpoint) do update set staff_id=excluded.staff_id,subscription=excluded.subscription`)
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`insert into inventory.push_subscriptions(endpoint,staff_id,subscription) values(${sub.endpoint},${s.id},${j(sub)}::jsonb)
+  on conflict(endpoint) do update set staff_id=excluded.staff_id,subscription=excluded.subscription`)
+  await audit(tx,s,'notifications.on')
+ })
  return c.json({ok:true})
 })
 app.post('/api/staff/push/unsubscribe',async c=>{
  const b=z.object({endpoint:z.url()}).parse(await c.req.json())
- await c.var.db.execute(sql`delete from inventory.push_subscriptions where endpoint=${b.endpoint} and staff_id=${c.var.staff.id}`)
+ await c.var.db.transaction(async tx=>{
+  const removed=await tx.execute(sql`delete from inventory.push_subscriptions where endpoint=${b.endpoint} and staff_id=${c.var.staff.id} returning endpoint`)
+  if(removed.length)await audit(tx,c.var.staff,'notifications.off')
+ })
  return c.json({ok:true})
 })
 
@@ -368,7 +375,7 @@ app.post('/api/staff/retention/hold',async c=>{
   if(b.kind==='movement')await tx.execute(sql`update inventory.movements set hold=${b.hold} where id=${uuid.parse(b.id)}`)
   else if(b.kind==='audit')await tx.execute(sql`update inventory.audit set hold=${b.hold} where id::text=${b.id}`)
   else await tx.execute(sql`update inventory.records set hold=${b.hold} where id=${uuid.parse(b.id)} and kind=${b.kind==='gps'?'check':b.kind}`)
-  await audit(tx,s,b.hold?'retention.hold':'retention.release',b.kind==='audit'?null:b.id)
+  await audit(tx,s,b.hold?'retention.hold':'retention.release',b.kind==='audit'?null:b.id,{kind:b.kind,id:b.id})
  })
  return c.json({ok:true})
 })
@@ -389,7 +396,7 @@ app.post('/api/staff/export',async c=>{
   if(b.kind==='gps')return gps?[{...r,kind:'gps',data:{site:report.site,checked:report.checked,gps}}]:[]
   return [{...r,data:b.includeGps?{...report,gps}:report}]
  })
- await audit(c.var.db,s,'export.'+b.kind,b.id??null)
+ await audit(c.var.db,s,'export.'+b.kind,b.id??null,{expiryOnly:b.expiryOnly,includeGps:b.includeGps,record:b.id??null,rows:data.length})
  return c.json({filename:'guardium-'+b.kind+'.csv',csv:toCsv(data),records:b.id?data:undefined})
 })
 app.post('/api/staff/import/employees',async c=>{
@@ -407,7 +414,7 @@ app.post('/api/staff/import/employees',async c=>{
    await tx.execute(sql`update inventory.import_rows set employee=${id} where batch=${b.batch} and row_number=${e.row}`)
    count++
   }
-  await audit(tx,s,'import.employees')
+  await audit(tx,s,'import.employees',null,{rows:count})
   return count
  })
  return c.json({count})
@@ -419,12 +426,13 @@ async function expire(env:Env){
  const client=postgres(databaseUrl,{prepare:false,max:1,fetch_types:false})
  try{
   await drizzle(client).transaction(async tx=>{
-   await tx.execute(sql`update inventory.records r set data=data-'gps',gps_purged_at=now() from inventory.expiry e where e.kind='gps' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind in ('check','request') and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.movements r using inventory.expiry e where e.kind='movement' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.audit r using inventory.expiry e where e.kind='audit' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.movements m using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and m.employee::text=e.id and not exists(select from inventory.movements held where held.employee=m.employee and held.hold)`)
-   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and r.id::text=e.id and not exists(select from inventory.movements m where m.employee=r.id)`)
+   const gpsPurged=await tx.execute(sql`update inventory.records r set data=data-'gps',gps_purged_at=now() from inventory.expiry e where e.kind='gps' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const records=await tx.execute<{kind:string}>(sql`delete from inventory.records r using inventory.expiry e where e.kind in ('check','request') and e.expires<=now() and not e.hold and r.id::text=e.id returning r.kind`)
+   const movements=await tx.execute(sql`delete from inventory.movements r using inventory.expiry e where e.kind='movement' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const audits=await tx.execute(sql`delete from inventory.audit r using inventory.expiry e where e.kind='audit' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const employeeMovements=await tx.execute(sql`delete from inventory.movements m using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and m.employee::text=e.id and not exists(select from inventory.movements held where held.employee=m.employee and held.hold) returning m.id`)
+   const employees=await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and r.id::text=e.id and not exists(select from inventory.movements m where m.employee=r.id) returning r.id`)
+   await audit(tx,null,'retention.run',null,{requests:records.filter(r=>r.kind==='request').length,checks:records.filter(r=>r.kind==='check').length,movements:movements.length+employeeMovements.length,employees:employees.length,audit:audits.length,gpsPurged:gpsPurged.length})
   })
  }finally{await client.end({timeout:1})}
 }
