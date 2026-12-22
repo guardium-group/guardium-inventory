@@ -65,16 +65,17 @@ export const fieldLabel=(field:string)=>{const t=field.replace(/([a-z0-9])([A-Z]
 const isChange=(v:unknown):v is Change=>!!v&&typeof v==='object'&&typeof (v as Change).field==='string'
 /** The `changes` list of a save/access entry, or null when the entry has none. */
 export const changesOf=(details:unknown):Change[]|null=>{const c=(details as {changes?:unknown}|null)?.changes;return Array.isArray(c)?c.filter(isChange):null}
-/** `label` names a record id (used for order lines). */
-export function formatValue(v:unknown,label:(id:unknown)=>string=String):string{
+const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** `label` names a loaded record's id, or gives undefined when it isn't loaded. Order lines then read "Removed record"; other ids stay as they are. */
+export function formatValue(v:unknown,label:(id:unknown)=>string|undefined=String):string{
  if(v===null||v===undefined||v==='')return '—'
- if(typeof v==='string')return v
+ if(typeof v==='string')return idPattern.test(v)?label(v)??v:v
  if(typeof v==='number'||typeof v==='boolean')return String(v)
- if(Array.isArray(v)&&v.every(x=>x&&typeof x==='object'&&'item' in x&&'quantity' in x))return v.map(l=>label((l as {item:unknown}).item)+' ×'+(l as {quantity:unknown}).quantity).join(', ')||'—'
+ if(Array.isArray(v)&&v.every(x=>x&&typeof x==='object'&&'item' in x&&'quantity' in x))return v.map(l=>(label((l as {item:unknown}).item)??'Removed record')+' ×'+(l as {quantity:unknown}).quantity).join(', ')||'—'
  return JSON.stringify(v)
 }
 /** One line per change. A new record lists its hidden fields on a single "With:" line. */
-export function describeDetails(details:unknown,label?:(id:unknown)=>string):string[]{
+export function describeDetails(details:unknown,label?:(id:unknown)=>string|undefined):string[]{
  const changes=changesOf(details)
  if(!changes)return []
  const created=(details as {created?:unknown}).created===true,list=(v:unknown[])=>v.map(x=>formatValue(x,label)).join(', '),hidden:string[]=[],lines:string[]=[]

@@ -62,7 +62,8 @@ export function Activity({params}:{params:URLSearchParams}){
  }
 
  const name=(a:Actor)=>'kind' in a?(a.kind==='public'?'Public form':'System'):a.name||a.email||'Staff member'
- const label=(id:unknown)=>{const r=typeof id==='string'?rows.find(x=>x.id===id):undefined;return r?String(r.data.name||r.data.tag||'Record'):'Removed record'}
+ const find=(id:unknown)=>{const r=typeof id==='string'?rows.find(x=>x.id===id):undefined;return r?String(r.data.name||r.data.tag||'Record'):undefined}
+ const label=(id:unknown)=>find(id)??'Removed record'
  const people=[{value:'',label:'All people'},...accounts.map(a=>({value:a.id,label:a.name||a.email})),{value:'public',label:'Public form'},{value:'system',label:'System'}]
  if(person&&!people.some(o=>o.value===person))people.splice(1,0,{value:person,label:'Selected person'})
  const filtered=!!(person||type||from||to||q||record)
@@ -75,7 +76,7 @@ export function Activity({params}:{params:URLSearchParams}){
  const summary=(e:Entry):string=>{
   const d=e.details as Record<string,unknown>|null
   if(!d||typeof d!=='object')return 'No detail recorded'
-  if(changesOf(d)){const l=describeDetails(d,label);return l.length?l.join(' · '):'No changes'}
+  if(changesOf(d)){const l=describeDetails(d,find);return l.length?l.join(' · '):'No changes'}
   if(e.action.startsWith('stock.')&&d.quantity!==undefined)return '×'+d.quantity+' · '+(d.location?label(d.location):'')+(d.destination?' → '+label(d.destination):'')
   const bits=Object.entries(d).filter(([,v])=>['string','number','boolean'].includes(typeof v)).slice(0,4).map(([k,v])=>fieldLabel(k)+': '+v)
   return bits.join(' · ')||'No detail recorded'
@@ -140,7 +141,7 @@ export function Activity({params}:{params:URLSearchParams}){
     </div>
    </>}
   </Panel>
-  {open&&<EntrySheet entry={open} name={name} lines={describeDetails(open.details,label)} hasChanges={!!changesOf(open.details)} fallback={summary(open)} canHold={retention} holding={holding} onHold={()=>void toggleHold(open)} onClose={()=>setOpenId(null)}/>}
+  {open&&<EntrySheet entry={open} name={name} lines={describeDetails(open.details,find)} hasChanges={!!changesOf(open.details)} fallback={summary(open)} canHold={retention} holding={holding} onHold={()=>void toggleHold(open)} onClose={()=>setOpenId(null)}/>}
  </>
 }
 

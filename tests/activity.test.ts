@@ -131,6 +131,13 @@ describe('describeDetails',()=>{
   expect(describeDetails({created:true,changes:[{field:'name',after:'Cap'},{field:'sku'},{field:'threshold',after:2}]}))
    .toEqual(['Name: Cap','Threshold: 2','With: Sku'])
  })
+ test('ids of loaded records show their names, in lists too; unknown ids and plain words stay as they are',()=>{
+  const north='6f1c2c7e-1b7e-4d0c-9a52-0d1f5a2b7e11',gone='0b9f7a31-5c2d-4e6a-8f40-3a1c9d2e6b55',names:Record<string,string>={[north]:'North Gate'}
+  const label=(id:unknown)=>names[String(id)]
+  expect(describeDetails({created:false,changes:[{field:'sites',added:[north,gone],removed:[]}]},label)).toEqual(['Sites: +North Gate, '+gone])
+  expect(describeDetails({created:false,changes:[{field:'location',before:north,after:gone},{field:'size',before:'M',after:'L'}]},label)).toEqual(['Location: North Gate → '+gone,'Size: M → L'])
+  expect(describeDetails({created:false,changes:[{field:'sites',added:[north],removed:[]}]})).toEqual(['Sites: +'+north])
+ })
  test('no changes or no details give no lines',()=>{
   expect(describeDetails(null)).toEqual([])
   expect(describeDetails({created:true,changes:[]})).toEqual([])
