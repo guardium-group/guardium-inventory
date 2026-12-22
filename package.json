@@ -7,7 +7,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "deploy": "tsc --noEmit && vite build --mode production-release && wrangler deploy",
-    "test:browser": "node tests/browser-smoke.mjs && node tests/browser-walkthrough.mjs && node tests/browser-devices.mjs",
+    "test:browser": "node tests/browser-smoke.mjs && node tests/browser-walkthrough.mjs && node tests/browser-activity.mjs && node tests/browser-devices.mjs",
     "deploy:bootstrap": "npm run build && node scripts/prepare-cloudflare-bootstrap.mjs && wrangler deploy --config dist/guardium_inventory/wrangler.bootstrap.json",
     "preview:demo": "node scripts/demo-server.mjs --port 4320",
     "screenshots": "node scripts/screenshots.mjs",

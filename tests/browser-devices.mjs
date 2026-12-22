@@ -21,7 +21,7 @@ const devices=[
 ]
 const screens=[
  ['Overview','#/overview'],['Catalogue','#/catalogue'],['Uniform requests','#/requests'],['People','#/people'],
- ['Movements','#/movements'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],
+ ['Movements','#/movements'],['Activity','#/activity'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],
 ]
 const panels=[['request','#/requests?status=pending&id='+ids.request.jordan,/Jordan Avery/],['approved request','#/requests?status=approved&id='+ids.request.lee,/Lee Park/],['item','#/catalogue?id='+ids.sku['UNI-JKT-XL'],/Stormtech/],['person','#/people?id='+ids.emp.jordan,/Jordan Avery/]]
 const shots=process.env.SCREENSHOTS
