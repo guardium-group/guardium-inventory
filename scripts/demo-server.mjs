@@ -19,7 +19,7 @@ const stockDelta = (kind, q) => {
   }
 }
 const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
-const actionMatches = (action, pats) => pats.some((x) => (x.includes('%') ? action.startsWith(x.replace('%', '')) : action === x))
+const actionMatches = (action, pats) => pats.some((x) => (x.startsWith('%') ? action.endsWith(x.slice(1)) : x.endsWith('%') ? action.startsWith(x.slice(0, -1)) : action === x))
 const shortId = (prefix, id) => prefix + '-' + id.replace(/-/g, '').slice(-4).toUpperCase()
 // Mirrors describeChange in src/lib/activity.ts: values only for item and location, field names for everything else.
 const describeChange = (kind, before, after) => {
