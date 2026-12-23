@@ -190,6 +190,7 @@ export function Count(){
  }
  function recountItem(item:string){update(d=>recount(d,item));setBanner('');setReviewing(false)}
 
+ const saveWarning=saveFailed&&<Alert tone="warning" live className="mb-3">Couldn't save this count on the phone. Keep the app open and post it as soon as you can.</Alert>
  if(!allowed)return <div><PageHeader title="Count a location" actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/><Alert tone="warning">Counting needs the inventory permission.</Alert></div>
  if(draft===undefined)return <div><PageHeader title="Count a location"/></div>
  if(readFailed)return <div><PageHeader title="Count a location" actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/><Alert tone="error" live>Couldn't read the count saved on this phone. Reload the app before starting a new count.</Alert></div>
@@ -204,6 +205,7 @@ export function Count(){
  </div>
  if(draft?.pending)return <div>
   <PageHeader title={'Counting '+draft.locationLabel} description={'sent '+savedAt(draft.sentAt??draft.startedAt)+' · locked on this phone until it posts'}/>
+  {saveWarning}
   {posting?<p className="text-[14px] font-semibold" role="status">Posting the count…</p>:<Alert tone="warning" live>{NO_ANSWER}</Alert>}
   <ul className="mt-4">{draft.lines.map(l=><li key={l.item} className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-1 py-2 text-[14px]"><span className="min-w-0 font-semibold">{l.label}</span><span className="shrink-0 font-mono">{l.counted}</span></li>)}</ul>
   <div className="mt-5 flex flex-wrap gap-2">
@@ -218,6 +220,7 @@ export function Count(){
   return <div>
    <PageHeader title="Review count" description={draft.locationLabel+' · '+plural(draft.lines.length,'item','items')+' · Compared with stock at '+savedAt(draft.startedAt)+', when the count started'} actions={<button type="button" disabled={posting} className={buttonClass('outline')} onClick={()=>{setBanner('');setReviewing(false)}}><Icon name="left"/>Back to counting</button>}/>
    {!online&&<Alert tone="warning" live className="mb-3">You're offline. Your count is saved on this phone. Post it when you're back online. Nothing posts by itself.</Alert>}
+   {saveWarning}
    {banner&&<Alert tone="error" live className="mb-3">{banner}</Alert>}
    {draft.lines.length>0&&<table className="w-full text-left text-[14px] max-sm:block">
     <thead className="max-sm:sr-only"><tr className="border-b border-line text-[12.5px] text-muted"><th className="py-2 font-semibold">Item</th><th className="py-2 font-semibold">Counted</th><th className="py-2 font-semibold">On record</th><th className="py-2 font-semibold">Change</th></tr></thead>
@@ -274,7 +277,7 @@ export function Count(){
    <div>
     {status==='error'&&<Alert tone="error" live className="mb-3" action={<button type="button" onClick={()=>void refresh()} className={buttonClass('outline','sm','min-h-11')}>Retry</button>}>Couldn't load inventory data.</Alert>}
     {!rows.length&&status!=='loading'&&status!=='error'&&<Alert tone="warning" live className="mb-3">{MISSING_CATALOGUE}</Alert>}
-    {saveFailed&&<Alert tone="warning" live className="mb-3">Couldn't save this count on the phone. Keep the app open and post it as soon as you can.</Alert>}
+    {saveWarning}
     {error&&<Alert tone="error" live className="mb-3">{error}</Alert>}
     {notice&&<Alert tone="warning" live className="mb-3">{notice}</Alert>}
     {draft&&<>

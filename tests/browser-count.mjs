@@ -442,6 +442,36 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+ // Server errors: a 5xx may follow a commit, so the list stays locked whatever the body (Cloudflare's HTML 502, or the worker's JSON 500).
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await bin2Review(page,4)
+   const moves0=demo.state.movements.length
+   let hits=0
+   const settled=async n=>{for(let i=0;i<200;i++){if(hits===n&&await page.getByRole('button',{name:'Try again'}).isEnabled({timeout:100}).catch(()=>false)&&await page.getByText(NO_ANSWER).isVisible())return;await page.waitForTimeout(50)}throw new Error('no settled locked view after answer '+n)}
+   await page.route(BATCH,r=>{hits++;return r.fulfill({status:502,contentType:'text/html',body:'<html><body>502 Bad gateway</body></html>'})})
+   await page.getByRole('button',{name:'Post count'}).click()
+   await settled(1)
+   await page.reload()
+   await page.getByText(NO_ANSWER).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Post count'}).count(),0,'a 502 leaves the list locked after a reload')
+   await page.unroute(BATCH)
+   await page.route(BATCH,r=>{hits++;return r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'Something went wrong'})})})
+   await page.getByRole('button',{name:'Try again'}).click()
+   await settled(2)
+   assert.equal(await page.getByRole('button',{name:'Post count'}).count(),0,'a JSON 500 leaves the list locked')
+   assert.equal(await page.getByRole('button',{name:'Back to counting'}).count(),0,'no way back to editing after a 500')
+   assert.equal(demo.state.movements.length,moves0,'neither error reached the server')
+   await page.unroute(BATCH)
+   await page.getByRole('button',{name:'Try again'}).click()
+   await page.getByText('Bin 2 · B-02 counted. 1 increase (1 unit). Recorded in Movements.').waitFor()
+   assert.equal(demo.state.movements.length,moves0+1,'Try again posts once')
+   console.log('✓ a 502 or a 500 keeps the list locked, also after a reload; Try again posts it once')
+   await context.close()
+  }finally{await browser.close()}
+ }
  // Camera: the QR of B-02 starts a count of Bin 2.
  {
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))

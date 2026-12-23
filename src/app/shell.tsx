@@ -54,7 +54,7 @@ export function Shell({active,title,counts,onSignOut,children}:{active:string;ti
  const requestSignOut=async()=>{
   const queue=await local<unknown[]>('checks:'+staff.id).catch(()=>undefined)
   const count=await local<{locationLabel:string}>('scan-draft:'+staff.id).catch(()=>undefined)
-  if(queue?.length||count){setDrawer(false);setUnsynced(queue?.length??0);setCountPlace(count?.locationLabel??'')}else onSignOut()
+  if(queue?.length||count){setDrawer(false);setUnsynced(queue?.length??0);setCountPlace(count?(count.locationLabel||'a location'):'')}else onSignOut()
  }
  const closeWarning=()=>{setUnsynced(0);setCountPlace('')}
  useEffect(()=>{setDrawer(false)},[active])

@@ -461,8 +461,17 @@ Each release gets its own short design and sign-off. All of them reuse the scann
    6. On the live site, check that the scanner's `.wasm` file is served as `application/wasm` and that the scanner starts on a phone.
 3. **Release 2.**
    1. PR, merge, deploy. No migration.
-   2. The opening stock-take, bin by bin.
-   3. Spot-check a few bins.
+   2. **Before the stock-take, move every counting phone onto Release 2.** A phone that has the app open, or installed on its home screen, keeps running Release 1 until the app is fully closed. The switch to the new offline cache (v5) also drops the stored scanner engine, which is stored again only when Scan opens with signal. So on each phone, with signal:
+      - open the app, close it fully (swipe it away), then reopen it;
+      - open Scan, tap Count and start a count on any bin, then go back and discard it;
+      - turn the signal off and check that Scan → Count still opens and the camera starts.
+   3. Time one post of a full shelf: it should take a few seconds at most. Each changed line is a few database round trips, which is fine for a bin. If a shelf takes much longer, count it in parts.
+   4. The opening stock-take, bin by bin.
+   5. Spot-check a few bins.
+   6. Known limits of Count, to tell the counters:
+      - count on one phone, in one window at a time;
+      - if stock moves in and out of a bin during its count and nets to zero (2 received, then 2 issued), the post is not refused, so don't count a bin while others are working it;
+      - an archived location's old label can still start a count, the same as single movements; take old labels down.
 
 ## 8. Testing approach
 
