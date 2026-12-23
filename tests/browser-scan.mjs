@@ -40,7 +40,7 @@ try{
    assert.deepEqual(messages.filter(m=>/Content Security Policy|Refused/.test(m)),[],'no CSP console messages')
    assert.equal(wasm.length,1,'the .wasm came from our own origin: '+wasm)
    assert.ok(wasm[0].startsWith(demo.url+'/assets/'),wasm[0])
-   await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(async()=>(await caches.keys()).length&&(await (await caches.open((await caches.keys())[0])).keys()).some(r=>r.url.includes('wasm')),null,{timeout:20000})
+   await page.waitForFunction(async u=>!!navigator.serviceWorker.controller&&!!(await caches.match(u)),wasm[0],{timeout:20000})
    await context.setOffline(true)
    assert.equal(await page.evaluate(async u=>(await fetch(u)).status,wasm[0]),200,'the .wasm is served offline by the service worker')
    console.log('✓ engine under the real CSP, no torch, wasm offline')
