@@ -12,6 +12,11 @@ import {cameraFile,photoFile,launchWithCamera} from './fake-camera.mjs'
 const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'scan-'))
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
+/** Polls an async page check until it returns true. Don't use page.waitForFunction for async checks: it treats the returned promise as truthy and stops at once. */
+async function until(page,check,arg,timeout=20000){
+ const end=Date.now()+timeout
+ while(!(await page.evaluate(check,arg))){if(Date.now()>end)throw new Error('Timed out waiting for: '+check);await page.waitForTimeout(200)}
+}
 async function open(browser,path='/#/scan',options={},setup,role='manager'){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
  await setup?.(context)
@@ -32,7 +37,12 @@ try{
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))
   try{
    const {context,page,messages}=await open(browser)
+   // The service worker caches the .wasm only when it's downloaded through the worker, so on any open after the first.
+   // Wait for the worker to control the page, then reload, as a phone opening the app a second time.
+   await until(page,()=>!!navigator.serviceWorker.controller)
    const wasm=[];page.on('response',r=>{if(r.url().endsWith('.wasm'))wasm.push(r.url())})
+   // A fresh load of plain Scan: a reload would keep the ?code= the camera has already read, and its sheet would hide the heading.
+   await page.goto('about:blank');await page.goto(demo.url+'/#/scan')
    await page.getByRole('heading',{name:'Scan',level:1}).waitFor()
    await sheet(page).getByText('Bin 2').first().waitFor({timeout:20000})
    assert.equal(await page.getByRole('button',{name:/torch/i}).count(),0,'no torch on the fake camera')
@@ -40,7 +50,7 @@ try{
    assert.deepEqual(messages.filter(m=>/Content Security Policy|Refused/.test(m)),[],'no CSP console messages')
    assert.equal(wasm.length,1,'the .wasm came from our own origin: '+wasm)
    assert.ok(wasm[0].startsWith(demo.url+'/assets/'),wasm[0])
-   await page.waitForFunction(async u=>!!navigator.serviceWorker.controller&&!!(await caches.match(u)),wasm[0],{timeout:20000})
+   await until(page,async u=>!!navigator.serviceWorker.controller&&!!(await caches.match(u)),wasm[0])
    await context.setOffline(true)
    assert.equal(await page.evaluate(async u=>(await fetch(u)).status,wasm[0]),200,'the .wasm is served offline by the service worker')
    console.log('✓ engine under the real CSP, no torch, wasm offline')
@@ -375,7 +385,7 @@ try{
    await form.waitFor({state:'detached'})
    assert.deepEqual(barcodes(),['4006381333931','0036000291452'])
    await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-M'])
-   await sheet(page).getByText('0036000291452').waitFor()
+   await sheet(page).getByText('0036000291452',{exact:true}).waitFor()
    console.log('✓ add a barcode in the item form')
    await page.goto(demo.url+'/#/catalogue?edit='+ids.sku['UNI-LSS-M'])
    await sheet(page).getByRole('button',{name:'Remove 0036000291452'}).click()
@@ -398,7 +408,7 @@ try{
    await sheet(page).getByRole('button',{name:'Save changes'}).click()
    await sheet(page).waitFor({state:'detached'})
    await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-M'])
-   await sheet(page).getByText('0036000291452').waitFor()
+   await sheet(page).getByText('0036000291452',{exact:true}).waitFor()
    assert.deepEqual(barcodes(),['0036000291452'],'the typed barcode was saved without tapping Add')
    console.log('✓ a typed barcode is kept on Save')
    // Location codes.
@@ -523,11 +533,14 @@ try{
   const browser=await chromium.launch({channel:'chrome'})
   try{
    const {context,page}=await open(browser,'/#/catalogue?id='+ids.sku['UNI-LSS-M'],wide)
+   // As with the .wasm: label fonts are cached only when downloaded through the worker, so open the app a second time.
+   await until(page,()=>!!navigator.serviceWorker.controller)
+   await page.reload()
    await sheet(page).getByRole('button',{name:'Print label'}).click()
    const d=page.getByRole('dialog',{name:'Print label'})
    const go=d.getByRole('button',{name:'Download PDF'})
    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Download PDF'&&!b.disabled),null,{timeout:20000})
-   await page.waitForFunction(async()=>!!(await caches.keys().then(async ks=>{for(const k of ks)for(const r of await (await caches.open(k)).keys())if(r.url.includes('Archivo-Bold'))return true})),null,{timeout:20000})
+   await until(page,async()=>!!(await caches.keys().then(async ks=>{for(const k of ks)for(const r of await (await caches.open(k)).keys())if(r.url.includes('Archivo-Bold'))return true})))
    await context.setOffline(true)
    const [download]=await Promise.all([page.waitForEvent('download'),go.click()])
    const pdf=await readFile(await download.path())
