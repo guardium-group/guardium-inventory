@@ -189,7 +189,7 @@ try{
  await p.route('https://challenges.cloudflare.com/**',block)
  await p.goto(demo.url+'/request')
  await p.evaluate(()=>navigator.serviceWorker.ready)
- const cached=await p.evaluate(async()=>(await (await caches.open('guardium-shell-v3')).keys()).map(r=>new URL(r.url).pathname))
+ const cached=await p.evaluate(async()=>(await (await caches.open('guardium-shell-v4')).keys()).map(r=>new URL(r.url).pathname))
  for(const font of ['archivo-latin-wght','mulish-latin-wght','ibm-plex-mono-latin-400','ibm-plex-mono-latin-500'])assert.ok(cached.some(u=>u.includes(font)&&u.endsWith('.woff2')),'precached '+font)
  assert.ok(!cached.some(u=>u.includes('latin-ext')||u.includes('cyrillic')),'only Latin font subsets are precached')
  for(const file of ['/brand/g-mark.png','/brand/guardium-wordmark.png','/brand/signin-photo.webp','/brand/request-photo.webp','/icon-192.png'])assert.ok(cached.includes(file),'precached '+file)
