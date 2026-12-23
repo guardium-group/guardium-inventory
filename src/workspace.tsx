@@ -20,7 +20,7 @@ import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
 import {BarcodeField} from './components/barcode-field'
 import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
-import {labelText,printLabel} from './lib/labels'
+import {PrintLabels} from './components/print-labels'
 import {sections} from './app/nav'
 
 export {can}
@@ -105,9 +105,9 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
    next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
   }
   if(kind==='item'){try{const b=JSON.parse(String(values.get('barcodes')||'[]'));next.barcodes=Array.isArray(b)?b:[]}catch{next.barcodes=[]}}
-  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),{barsFit}=long?await import('./lib/labels'):{barsFit:()=>true}
+  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),fits=long?await import('./lib/labels').then(m=>m.barsFit(long),()=>true):true
   const done=(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.'
-  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),barsFit(long)?done:'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.')){form.reset();onDone?.()}
+  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),fits?done:'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.')){form.reset();onDone?.()}
  }
  return <form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{editorFields[kind].map(k=>{
   const check=['requestable','serialized'].includes(k)
@@ -123,17 +123,18 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
 export function Editor(props:WorkflowProps&{kind:Kind;editable?:boolean;filter?:string}){
  const {kind,rows,editable=true,filter=''}=props
  const [editing,setEditing]=useState<RecordRow|null>(null),[adding,setAdding]=useState(false)
- const {notify}=useWorkspace()
+ const [printing,setPrinting]=useState<RecordRow[]|null>(null)
  const list=group(rows,kind).filter(r=>!filter||[r.data.name,r.data.sku,r.data.tag,r.data.size].some(v=>String(v||'').toLowerCase().includes(filter.toLowerCase())))
  const open=adding||!!editing
- return <Panel title={titles[kind]} count={list.length} className="mb-5" actions={editable&&!open?<button type="button" className={buttonClass('outline','sm')} onClick={()=>setAdding(true)}><Icon name="plus"/>Add</button>:undefined}>
+ return <Panel title={titles[kind]} count={list.length} className="mb-5" actions={<>{kind==='location'&&list.length>0&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setPrinting(list)}><Icon name="printer"/>Print labels</button>}{editable&&!open&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setAdding(true)}><Icon name="plus"/>Add</button>}</>}>
   {editable&&open&&<div className="border-b border-line bg-paper/50 px-4 py-3"><p className="font-display text-[14px] font-bold">{editing?'Edit '+(editing.data.name||editing.data.tag):'Add '+titles[kind].toLowerCase().replace(/s$/,'')}</p><EditorForm {...props} editing={editing} onDone={()=>{setEditing(null);setAdding(false)}}/></div>}
   {list.length===0?<EmptyState icon="file" title={'No '+titles[kind].toLowerCase()+' yet'}/>:<ul className="divide-y divide-line">{list.map(r=><li key={r.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[14px]">
    <span className="min-w-0 flex-1"><span className="font-semibold">{r.data.name||r.data.tag}</span>{(r.data.sku||r.data.type||r.data.group||r.data.email)&&<span className="ml-2 font-mono text-[12px] text-muted">{r.data.sku||r.data.type||r.data.group||r.data.email}</span>}{kind==='site'&&<span className="ml-2 text-[12.5px] text-muted">{r.data.checklist?.length} checklist items</span>}</span>
    {r.data.status&&<StatusBadge value={r.data.status}/>}
-   {(kind==='location'||kind==='asset')&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))} aria-label={'Print label for '+(r.data.name||r.data.tag)}><Icon name="printer"/>Label</button>}
+   {(kind==='location'||kind==='asset')&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setPrinting([r])} aria-label={'Print label for '+(r.data.name||r.data.tag)}><Icon name="printer"/>Label</button>}
    {editable&&kind!=='asset'&&<button type="button" className={buttonClass('ghost','sm')} onClick={()=>{setAdding(false);setEditing(r)}} aria-label={'Edit '+(r.data.name||r.data.tag)}><Icon name="edit"/>Edit</button>}
   </li>)}</ul>}
+  {printing&&<PrintLabels rows={printing} choose={printing.length>1?list:undefined} onClose={()=>setPrinting(null)}/>}
  </Panel>
 }
 

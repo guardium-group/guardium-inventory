@@ -12,9 +12,9 @@ import {Sheet} from '../components/ui/sheet'
 import {ScanDialog} from '../components/barcode-field'
 import {EmptyState,FilterSelect,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
 import {Editor,EditorForm} from '../workspace'
-import {labelText,printLabel} from '../lib/labels'
+import {PrintLabels} from '../components/print-labels'
 import {normaliseCode} from '../lib/scan/codes'
-import {availableNow,itemBalances,isLowStock,resolveCode,stockStatus} from '../lib/inventory'
+import {availableNow,itemBalances,isLowStock,labelText,resolveCode,stockStatus} from '../lib/inventory'
 
 type StockFilter='all'|'low'|'out'|'inspection'
 type Tab='stock'|'location'|'manufacturer'|'reason'|'asset'
@@ -22,7 +22,7 @@ const sizeOrder=['XS','S','M','L','XL','2XL','3XL','4XL','5XL','One size']
 const sortSizes=(a:string,b:string)=>(sizeOrder.indexOf(a)+1||99)-(sizeOrder.indexOf(b)+1||99)||a.localeCompare(b)
 
 export function Catalogue({params}:{params:URLSearchParams}){
- const ws=useWorkspace(),{staff,rows,stock,status,api,save,notify}=ws
+ const ws=useWorkspace(),{staff,rows,stock,status,api,save}=ws
  const inventory=can(staff,'inventory')
  const tab=(params.get('tab')||'stock') as Tab,filter=(params.get('stock')||'all') as StockFilter
  const q=params.get('q')||'',category=params.get('category')||'',size=params.get('size')||'',location=params.get('location')||''
@@ -51,7 +51,7 @@ export function Catalogue({params}:{params:URLSearchParams}){
  const places=rows.filter(r=>r.kind==='location')
  const open=items.find(x=>x.item.id===openId)
  const editingItem=editing&&editing!=='new'?rows.find(r=>r.id===editing):null
- const print=(r:RecordRow)=>{void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))}
+ const [printing,setPrinting]=useState<RecordRow[]|null>(null),print=(r:RecordRow)=>setPrinting([r])
  const locationLabel=(x:typeof items[number])=>x.balances.length===0?'—':x.balances.length===1?x.balances[0].name:x.balances.length+' locations'
  const tabs:{value:Tab;label:string}[]=[{value:'stock',label:'Stock'},...(inventory?[{value:'location' as Tab,label:'Locations'},{value:'manufacturer' as Tab,label:'Manufacturers'},{value:'reason' as Tab,label:'Return reasons'},{value:'asset' as Tab,label:'Assets'}]:[])]
 
@@ -94,9 +94,10 @@ export function Catalogue({params}:{params:URLSearchParams}){
     <span className="shrink-0 text-right"><span className="block font-display text-[22px] font-extrabold leading-none num">{x.available}</span><span className="text-[11px] text-muted">available</span></span>
    </button></li>)}</ul>
    </>}
-   <p className="border-t border-line px-4 py-2.5 text-[12.5px] text-muted">{items.length} SKUs · {items.filter(x=>x.low).length} low · {items.filter(x=>x.available<=0).length} out · {items.reduce((n,x)=>n+x.inspection,0)} units in inspection{shown.length!==items.length?` · showing ${shown.length}`:''}</p>
+   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5"><p className="text-[12.5px] text-muted">{items.length} SKUs · {items.filter(x=>x.low).length} low · {items.filter(x=>x.available<=0).length} out · {items.reduce((n,x)=>n+x.inspection,0)} units in inspection{shown.length!==items.length?` · showing ${shown.length}`:''}</p>{shown.length>0&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setPrinting(shown.map(x=>x.item))}><Icon name="printer"/>Print labels ({shown.length})</button>}</div>
   </section>
   {open&&<ItemPanel item={open.item} onClose={()=>set({id:null})} footer={<><button type="button" className={buttonClass('outline')} onClick={()=>print(open.item)}><Icon name="printer"/>Print label</button>{inventory&&<button type="button" className={buttonClass('primary')} onClick={()=>set({edit:open.item.id,id:null})}><Icon name="edit"/>Edit item</button>}</>}/>}
+  {printing&&<PrintLabels rows={printing} onClose={()=>setPrinting(null)}/>}
   {editing&&inventory&&<Sheet open onOpenChange={o=>{if(!o)set({edit:null})}} title={editingItem?'Edit '+editingItem.data.name:'Add item'} chip={<><Icon name="package" className="size-3.5"/>{editingItem?editingItem.data.sku:'New SKU'}</>} label={editingItem?'Edit item':'Add item'}>
    <div className="px-5 py-4"><EditorForm kind="item" staff={staff} api={api} rows={rows} save={save} editing={editingItem} onDone={()=>set({edit:null})}/></div>
   </Sheet>}

@@ -1,6 +1,9 @@
 import type {RecordRow,Stock} from '../api'
 import {normaliseCode} from './scan/codes'
 
+/** Text printed beside the QR code: name or asset tag, SKU and size. */
+export const labelText=(r:RecordRow)=>[r.data.name||r.data.tag,r.data.sku,r.data.size].filter(Boolean).join(' · ')
+
 /** A row from GET /api/staff/movements (newest first, at most 500). */
 export type Movement={id:string;item:string;location:string;destination:string|null;employee:string|null;actor:string;actor_name?:string|null;kind:string;quantity:number;details:Record<string,any>;created_at:string}
 /** A row from GET /api/staff/holdings: what an employee holds over the full history. */

@@ -78,8 +78,11 @@ try{
   assert.match(await person.innerText(),/STILL OUTSTANDING[\s\S]*Black sweater · L ×1/i)
   // Label PDFs (jsPDF + QR) work under the production Content-Security-Policy.
   await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-M'])
-  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('dialog').getByRole('button',{name:'Print label'}).click()])
-  assert.equal(download.suggestedFilename(),'inventory-label.pdf')
+  await page.getByRole('dialog').getByRole('button',{name:'Print label'}).click()
+  const printer=page.getByRole('dialog',{name:'Print label',exact:true}),go=printer.getByRole('button',{name:'Download PDF'})
+  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Download PDF'&&!b.disabled))
+  const [download]=await Promise.all([page.waitForEvent('download'),go.click()])
+  assert.equal(download.suggestedFilename(),'labels.pdf')
   assert.deepEqual(await page.evaluate(()=>window.__csp),[],'no Content-Security-Policy violations')
   await context.close()
   console.log(`✓ ${device}: pending request → stock check → approve (stock unchanged) → handover (stock deducted)`)

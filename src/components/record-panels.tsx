@@ -8,8 +8,7 @@ import {History} from './history'
 import {StatusBadge} from './ui/badge'
 import {Sheet,SheetSection} from './ui/sheet'
 import {KeyValue} from './ui/kit'
-import {labelText} from '../lib/labels'
-import {availableNow,itemBalances,stockStatus} from '../lib/inventory'
+import {availableNow,itemBalances,labelText,stockStatus} from '../lib/inventory'
 
 type PanelProps={footer?:ReactNode;onClose:()=>void}
 const assetStatus=(s:string)=>s==='available'?'ok':s==='inspection'?'inspection':'open'

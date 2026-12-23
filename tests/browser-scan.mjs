@@ -1,7 +1,7 @@
 // Scan page journeys against the synthetic demo server, served under the real production CSP (public/_headers).
 // Covers: the zxing engine under the policy and offline, a blocked camera with typing, no torch button, photo, and Code 128. Needs `npm run build` first.
 import assert from 'node:assert/strict'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
@@ -373,6 +373,90 @@ try{
    await page.getByRole('dialog').waitFor({state:'detached'})
    assert.equal(await page.locator('table tbody tr').count(),1,'the list is filtered to that item')
    console.log('✓ Catalogue scan: live camera filters to the item')
+   await context.close()
+  }finally{await browser.close()}
+ }
+
+ // Print labels dialog (frame 1.11): bulk from the Locations tab, a location without a code, offline logging, and a save that survives a failed labels chunk.
+ const wide={viewport:{width:1280,height:800},isMobile:false,hasTouch:false}
+ {
+  const browser=await chromium.launch({channel:'chrome'})
+  try{
+   const {context,page}=await open(browser,'/#/catalogue?tab=location',wide)
+   const places=demo.state.records.filter(r=>r.kind==='location'),coded=places.filter(r=>r.data.code)
+   assert.ok(places.length>coded.length,'the fixture has a location without a code')
+   await page.getByRole('button',{name:'Print labels',exact:true}).click()
+   const d=page.getByRole('dialog',{name:'Print labels'})
+   await d.getByText('Avery 5163 · 4 × 2 in').waitFor()
+   await d.getByRole('radio',{name:'All locations ('+places.length+')'}).check()
+   await d.getByRole('radio',{name:'Choose…'}).waitFor()
+   await d.getByText('Tap the first empty label on a part-used sheet.').waitFor()
+   await d.getByRole('button',{name:'4',exact:true}).click()
+   assert.equal(await d.getByRole('button',{name:'4',exact:true}).getAttribute('aria-pressed'),'true')
+   const left=places.length-coded.length
+   await d.getByText(left+(left===1?' location has no code and is left out.':' locations have no code and are left out.')).waitFor()
+   await d.getByText(coded.length+' labels · 1 sheet').or(d.getByText(coded.length+' labels · 2 sheets')).waitFor()
+   await d.getByText('Print at 100% (Actual size) so the labels line up.').waitFor()
+   const [download]=await Promise.all([page.waitForEvent('download'),d.getByRole('button',{name:'Download PDF'}).click()])
+   assert.equal((await readFile(await download.path())).subarray(0,4).toString(),'%PDF')
+   await d.waitFor({state:'detached'})
+   await page.goto(demo.url+'/#/activity')
+   await page.getByText('Printed labels').first().waitFor()
+   await page.getByText(coded.length+' labels').first().waitFor()
+   console.log('✓ print all locations from position 4: PDF downloads, the code-less location is left out, Activity logs it')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await chromium.launch({channel:'chrome'})
+  try{
+   const {context,page}=await open(browser,'/#/catalogue?tab=location',wide)
+   await page.getByRole('button',{name:'Print label for Shelf C'}).click()
+   const d=page.getByRole('dialog',{name:'Print label'})
+   await d.getByText('This location has no code yet.').waitFor()
+   assert.equal(await d.getByRole('button',{name:'Download PDF'}).isDisabled(),true,'no download without a code')
+   await d.getByLabel('Location code').fill('sh-c')
+   await d.getByRole('button',{name:'Save code'}).click()
+   await page.waitForFunction(()=>!document.body.innerText.includes('This location has no code yet.'),null,{timeout:10000})
+   assert.equal(demo.state.records.find(r=>r.id===ids.shelfC).data.code,'SH-C')
+   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Download PDF'&&!b.disabled),null,{timeout:10000})
+   console.log('✓ one location without a code: save SH-C enables Download')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await chromium.launch({channel:'chrome'})
+  try{
+   const {context,page}=await open(browser,'/#/catalogue?id='+ids.sku['UNI-LSS-M'],wide)
+   await sheet(page).getByRole('button',{name:'Print label'}).click()
+   const d=page.getByRole('dialog',{name:'Print label'})
+   const go=d.getByRole('button',{name:'Download PDF'})
+   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Download PDF'&&!b.disabled),null,{timeout:20000})
+   await context.setOffline(true)
+   const [download]=await Promise.all([page.waitForEvent('download'),go.click()])
+   assert.equal((await readFile(await download.path())).subarray(0,4).toString(),'%PDF')
+   await page.getByText("Labels downloaded. The print will be recorded when you're back online.").waitFor()
+   const sent=page.waitForResponse(r=>r.url().includes('labels/printed')&&r.request().method()==='POST')
+   await context.setOffline(false)
+   await sent
+   await page.goto(demo.url+'/#/activity')
+   await page.getByText('Printed labels').first().waitFor()
+   assert.equal(demo.state.audit.filter(a=>a.action==='labels.printed').length,1,'the server logged one print')
+   assert.equal(await page.getByText('Printed labels',{exact:true}).count(),1,'the offline print is logged once')
+   console.log('✓ offline print is queued, then logged once when back online')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await chromium.launch({channel:'chrome'})
+  try{
+   const {context,page}=await open(browser,'/#/catalogue?tab=location',{...wide,serviceWorkers:'block'},async c=>{await c.route(/\/assets\/labels-.*\.js$/,r=>r.abort())})
+   await page.getByRole('button',{name:'Edit Shelf B'}).click()
+   await page.getByLabel('Name').fill('Shelf B2')
+   await page.getByRole('button',{name:'Save changes'}).click()
+   await page.getByText('Updated Shelf B2.').waitFor()
+   assert.equal(demo.state.records.find(r=>r.id===ids.shelfB).data.name,'Shelf B2')
+   console.log('✓ a failed labels chunk does not stop a save')
    await context.close()
   }finally{await browser.close()}
  }

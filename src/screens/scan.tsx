@@ -14,7 +14,7 @@ import {normaliseCode} from '../lib/scan/codes'
 import {recordLabel} from '../lib/activity'
 import {feedback,primeAudio} from '../lib/scan/feedback'
 import {formatTime,itemBalances,resolveCode} from '../lib/inventory'
-import {labelText,printLabel} from '../lib/labels'
+import {PrintLabels} from '../components/print-labels'
 
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
@@ -42,8 +42,8 @@ export function Scan({params}:{params:URLSearchParams}){
   else notify('error','Already linked to '+recordLabel(r.kind,r.row.id,r.row.data))
  }
  const typeInstead=()=>{close();setTimeout(()=>typeRef.current?.querySelector('input')?.focus(),150)}
- const print=(r:RecordRow)=>{void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))}
- const printButton=(r:RecordRow)=><button type="button" className={buttonClass('outline')} onClick={()=>print(r)}><Icon name="printer"/>Print label</button>
+ const [printing,setPrinting]=useState<RecordRow|null>(null)
+ const printButton=(r:RecordRow)=><button type="button" className={buttonClass('outline')} onClick={()=>setPrinting(r)}><Icon name="printer"/>Print label</button>
  const back=()=>history.length>1?history.back():navigate('overview')
  function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){setPhotoError('');got(c);setTyped('')}}
  async function photo(file:File|undefined){
@@ -91,6 +91,7 @@ export function Scan({params}:{params:URLSearchParams}){
   {row?.kind==='item'&&<ItemPanel item={row} onClose={close} footer={<>{can(staff,'inventory','issue','purchasing')&&<button type="button" className={buttonClass('primary')} onClick={()=>navigate('movements',{item:row.id,location:itemBalances(row.id,stock,rows).filter(b=>b.kind==='location')[0]?.location})}><Icon name="swap"/>Record a movement</button>}{canLink&&<button type="button" className={buttonClass('outline')} onClick={()=>replaceParams('scan',{link:row.id})}><Icon name="link"/>Link barcode</button>}{printButton(row)}</>}/>}
   {row?.kind==='location'&&<LocationPanel location={row} onClose={close} footer={<>{printButton(row)}<a className={buttonClass('outline')} href={href('catalogue',{location:row.id})}>View in catalogue</a></>}/>}
   {row?.kind==='asset'&&<AssetPanel asset={row} onClose={close} footer={printButton(row)}/>}
+  {printing&&<PrintLabels rows={[printing]} onClose={()=>setPrinting(null)}/>}
   {result?.kind==='unknown'&&!picking&&<Sheet open onOpenChange={o=>{if(!o)close()}} title={checking?'Checking this code…':offline?"Couldn't check this code":'Not recognised'} chip={codeChip(code,format)} subtitle={checking?undefined:offline?<>{status==='error'?'The records didn’t load.':"You're offline."}{lastLoaded?<> It isn't in the data loaded at {formatTime(lastLoaded)}.</>:null}</>:<>{canLink?'No item, location or asset uses this code yet. Checked again with the latest data.':'No item or location uses this code yet.'}</>}
    footer={checking?undefined:offline?<><button type="button" className={buttonClass('outline')} onClick={typeInstead}>Type it instead</button><button type="button" className={buttonClass('primary')} onClick={close}>Scan again</button></>:canLink?undefined:<button type="button" className={buttonClass('outline','md','w-full')} onClick={close}>Scan again</button>}>
    {checking?<p className="px-5 py-4 text-[14px] text-muted" role="status">Looking it up in the latest records.</p>:offline?<p className="px-5 py-4 text-[14px] text-muted">Type the code again when you’re back online, or scan another label.</p>:canLink?<div className="px-5 py-4">
