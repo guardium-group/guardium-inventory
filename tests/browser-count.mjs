@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {startDemoServer} from '../scripts/demo-server.mjs'
 import {cameraFile,launchWithCamera} from './fake-camera.mjs'
+import {ids} from './fixtures/synthetic.mjs'
 
 const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'count-'))
@@ -164,6 +165,165 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+ // Part 2: review and post, with History and the catalogue afterwards.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await code(page,'SH-B')
+   await page.getByRole('heading',{name:'Counting Shelf B · SH-B',level:1}).waitFor()
+   await page.getByText(/^4 awaiting inspection are recorded here/).waitFor()
+   await code(page,'UNI-TQE-OS');await countButton(page,1).waitFor()
+   await countButton(page,1).click()
+   const input=page.getByRole('textbox',{name:/^New count for /});await input.fill('10');await input.press('Enter')
+   await countButton(page,10).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review count',level:1}).waitFor()
+   await page.getByText(/^Shelf B · SH-B · 1 item · Compared with stock at .+, when the count started$/).waitFor()
+   const row=page.locator('tr',{hasText:'UNI-TQE-OS'})
+   const cell=(r,n)=>r.locator('[data-label="'+n+'"]').innerText().then(t=>t.trim())
+   assert.equal(await cell(row,'Counted'),'10');assert.equal(await cell(row,'On record'),'9');assert.equal(await cell(row,'Change'),'+1')
+   await page.getByText('Not scanned · on record here').waitFor()
+   const jkt=page.locator('li',{hasText:'UNI-JKT-XL'});await jkt.getByText('1 on record').waitFor()
+   await page.getByText('Changes post as Opening count where nothing has been recorded for that item here before, otherwise as Stock count.').waitFor()
+   const post=page.getByRole('button',{name:'Post count'})
+   assert.equal(await post.isDisabled(),true,'post is disabled while an item is not scanned')
+   await page.getByText('Count or confirm 0 for every item on record first.').waitFor()
+   console.log('✓ review shows counted, on record, change, and what is not scanned')
+   await jkt.getByRole('button',{name:'Confirm 0'}).click()
+   await post.waitFor();await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent==='Post count').disabled)
+   const jrow=page.locator('tr',{hasText:'UNI-JKT-XL'})
+   assert.equal(await cell(jrow,'Counted'),'0 confirmed');assert.equal(await cell(jrow,'Change'),'\u22121')
+   assert.equal(await page.getByText('Not scanned · on record here').count(),0)
+   console.log('✓ Confirm 0 enables Post')
+   // Offline: the note shows and Post is disabled.
+   await context.setOffline(true)
+   await page.getByText("You're offline. Your count is saved on this phone. Post it when you're back online. Nothing posts by itself.").waitFor()
+   assert.equal(await post.isDisabled(),true)
+   await context.setOffline(false)
+   await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent==='Post count').disabled)
+   assert.equal(await page.getByText("You're offline.",{exact:false}).count(),0)
+   console.log('✓ offline disables Post, online enables it')
+   await post.click()
+   await page.getByText('Shelf B · SH-B counted. 1 increase (1 unit), 1 decrease (1 unit). Recorded in Movements.').waitFor()
+   await page.getByText('Stock count · +1').waitFor();await page.getByText('Stock count · \u22121').waitFor()
+   console.log('✓ post: Posted shows the summary and each line')
+   await page.getByRole('button',{name:'Done'}).click()
+   await page.getByLabel('Code',{exact:true}).waitFor()
+   assert.equal(await page.getByText("isn't finished").count(),0,'the draft is gone')
+   await page.reload();await page.getByLabel('Code',{exact:true}).waitFor()
+   assert.equal(await page.getByText("isn't finished").count(),0,'still gone after a reload')
+   await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-TQE-OS'])
+   const panel=page.getByRole('dialog')
+   await panel.locator('li',{hasText:'Shelf B'}).getByText('10 · 0').waitFor()
+   await panel.getByText('Counted in SH-B: 9 → 10 · Stock count').waitFor()
+   console.log('✓ the draft is gone; the item shows Shelf B at 10 and the count in History')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Opening count in Bin 4, from a manufacturer barcode on the camera.
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'ean13',value:'4006381333931'}]))
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await code(page,'B-04')
+   await page.getByRole('heading',{name:'Counting Bin 4 · B-04',level:1}).waitFor()
+   await page.getByText(/^2 awaiting inspection are recorded here/).waitFor()
+   const line=page.getByRole('button',{name:/^Count for .*UNI-LSS-M: 1$/})
+   await line.waitFor({timeout:20000})
+   await page.waitForTimeout(2000)
+   await line.waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review count',level:1}).waitFor()
+   assert.equal(await page.getByText('Not scanned · on record here').count(),0,'the cap has 0 available')
+   await page.getByRole('button',{name:'Post count'}).click()
+   await page.getByText('Opening count · +1').waitFor()
+   console.log('✓ opening count: a manufacturer barcode counts once and posts as Opening count')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Stock changed during the count (Bin 2), then recount.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await startBin2(page)
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   await countButton(page,1).click()
+   const input=page.getByRole('textbox',{name:/^New count for /});await input.fill('3');await input.press('Enter')
+   await countButton(page,3).waitFor()
+   const asked=page.waitForRequest(r=>r.url().includes('/api/staff/')&&!!r.headers().authorization);await page.reload()
+   const auth=(await asked).headers().authorization
+   await page.getByRole('heading',{name:'Counting Bin 2 · B-02',level:1}).waitFor()
+   const decrease=()=>page.evaluate(async([auth,item,location])=>(await fetch('/api/staff/movements',{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},body:JSON.stringify({id:crypto.randomUUID(),kind:'decrease',item,location,quantity:1,reason:'Damaged'})})).status,[auth,ids.sku['UNI-TIE-OS'],ids.bin2])
+   assert.equal(await decrease(),200)
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post count'}).click()
+   await page.getByText(/^Nothing was posted\. Stock of .*UNI-TIE-OS in Bin 2 · B-02 changed while you were counting \(1 decreased at .+\)\. Recount that item, then post again\.$/).waitFor()
+   const row=page.locator('tr',{hasText:'UNI-TIE-OS'})
+   await row.getByText('2 now').waitFor();await row.getByRole('button',{name:'Recount'}).waitFor()
+   assert.equal(await row.locator('[data-label="Change"]').innerText().then(t=>t.trim()),'?')
+   assert.equal(await page.getByRole('button',{name:'Post count'}).isDisabled(),true,'a stale line blocks Post')
+   console.log('✓ a stock change during the count is refused, and the stale row shows Recount')
+   await row.getByRole('button',{name:'Recount'}).click()
+   await page.getByRole('heading',{name:'Counting Bin 2 · B-02',level:1}).waitFor()
+   assert.equal(await page.locator('main li').count(),0,'the recounted line is gone')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.locator('li',{hasText:'UNI-TIE-OS'}).getByText('2 on record').waitFor()
+   await page.getByRole('button',{name:'Count it'}).click()
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   await countButton(page,1).click()
+   const again=page.getByRole('textbox',{name:/^New count for /});await again.fill('2');await again.press('Enter')
+   await countButton(page,2).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post count'}).click()
+   await page.getByText('Bin 2 · B-02 counted. Nothing changed, so no movements were recorded.').waitFor()
+   console.log('✓ Recount, count again, post: nothing changed')
+   // A scan of a stale item counts from scratch, never on top of the old figure.
+   await page.getByRole('button',{name:'Count the next location'}).click()
+   await startBin2(page)
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   await countButton(page,1).click()
+   const third=page.getByRole('textbox',{name:/^New count for /});await third.fill('4');await third.press('Enter')
+   await countButton(page,4).waitFor()
+   assert.equal(await decrease(),200)
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post count'}).click()
+   await page.getByText(/^Nothing was posted\. Stock of .*UNI-TIE-OS in Bin 2/).waitFor()
+   await page.getByRole('button',{name:'Back to counting'}).click()
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   console.log('✓ scanning a stale item counts it from scratch')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // No answer: the list locks, survives a reload, and Try again posts it.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await startBin2(page)
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   await countButton(page,1).click()
+   const input=page.getByRole('textbox',{name:/^New count for /});await input.fill('3');await input.press('Enter')
+   await countButton(page,3).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   const none="Couldn't reach the server, so this count may or may not have posted. Your list is saved and locked on this phone. Try again when you have signal."
+   await page.route('**/api/staff/movements/batch',r=>r.abort())
+   await page.getByRole('button',{name:'Post count'}).click()
+   await page.getByText(none).waitFor()
+   await page.unroute('**/api/staff/movements/batch')
+   assert.equal(await page.getByRole('button',{name:/^Count for /}).count(),0,'no count buttons')
+   assert.equal(await page.getByRole('button',{name:'Confirm 0'}).count(),0,'no Confirm 0')
+   await page.reload()
+   await page.getByText(none).waitFor()
+   assert.equal(await page.getByRole('button',{name:/^Count for /}).count(),0,'still read-only after a reload')
+   await page.getByRole('button',{name:'Discard'}).waitFor()
+   await page.getByRole('button',{name:'Try again'}).click()
+   await page.getByText('Bin 2 · B-02 counted. Nothing changed, so no movements were recorded.').waitFor()
+   console.log('✓ no answer locks the list, survives a reload, and Try again posts it')
+   await context.close()
+  }finally{await browser.close()}
+ }
  // Camera: the QR of B-02 starts a count of Bin 2.
  {
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))
@@ -174,6 +334,6 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
- console.log('Count journeys (part 1) passed.')
+ console.log('Count journeys passed.')
 }finally{await rm(dir,{recursive:true,force:true});await new Promise(r=>demo.server.close(r))}
 process.exit(0)
