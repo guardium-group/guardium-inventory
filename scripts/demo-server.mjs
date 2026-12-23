@@ -38,7 +38,7 @@ const describeChange = (kind, before, after) => {
   }).filter((c) => !(c.added && !c.added.length && c.removed && !c.removed.length))
 }
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' }
 
 class Fault extends Error { constructor(message, status = 400, extra = {}) { super(message); this.status = status; this.extra = extra } }
 // JS copy of src/lib/scan/codes.ts (types removed).
