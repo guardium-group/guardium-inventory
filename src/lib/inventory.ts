@@ -1,6 +1,12 @@
 import type {RecordRow,Stock} from '../api'
 import {normaliseCode} from './scan/codes'
 
+/** Where an asset is: with an employee (named when their row is loaded), or at a location. */
+export const assetWhere=(asset:RecordRow,rows:RecordRow[])=>{
+ if(asset.data.employee){const holder=rows.find(r=>r.id===asset.data.employee);return holder?'Held by '+holder.data.name:'Held by an employee'}
+ return 'At '+(rows.find(r=>r.id===asset.data.location)?.data.name||'an unknown location')
+}
+
 /** Text printed beside the QR code: name or asset tag, SKU and size. */
 export const labelText=(r:RecordRow)=>[r.data.name||r.data.tag,r.data.sku,r.data.size].filter(Boolean).join(' · ')
 

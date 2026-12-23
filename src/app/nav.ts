@@ -36,5 +36,6 @@ export function roleLabel(staff:Staff){
 export function openTarget(kind:string|null,id:string,staff:Staff):{section:string;params:Record<string,string>}|null{
  const target:Record<string,{section:string;params:Record<string,string>}>={item:{section:'catalogue',params:{id}},location:{section:'scan',params:{code:id}},asset:{section:'scan',params:{code:id}},request:{section:'requests',params:{id}},order:{section:'purchasing',params:{}},employee:{section:'people',params:{id}}}
  const t=kind?target[kind]:undefined
+ if(kind==='asset'&&!can(staff,'inventory'))return null
  return t&&sections.find(s=>s.id===t.section)!.visible(staff)?t:null
 }

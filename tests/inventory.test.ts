@@ -1,7 +1,7 @@
 import {describe,expect,test} from 'vitest'
 import type {RecordRow,Stock} from '../src/api'
 import {normaliseCode} from '../src/lib/scan/codes'
-import {availableNow,employeeLedger,employeeMatches,itemBalances,requestProgress,resolveCode,stockStatus,type Movement} from '../src/lib/inventory'
+import {assetWhere,availableNow,employeeLedger,employeeMatches,itemBalances,requestProgress,resolveCode,stockStatus,type Movement} from '../src/lib/inventory'
 
 const at='2026-11-20T12:00:00Z'
 const rec=(id:string,kind:string,data:Record<string,any>,extra:Partial<RecordRow>={}):RecordRow=>({id,kind,data,created_at:at,updated_at:at,closed_at:null,...extra})
@@ -135,5 +135,17 @@ describe('resolveCode',()=>{
  test('returns unknown with the code when nothing matches',()=>{
   expect(resolveCode('NOPE',all)).toEqual({kind:'unknown',code:'NOPE'})
   expect(resolveCode('',all)).toEqual({kind:'unknown',code:''})
+ })
+})
+
+describe('assetWhere',()=>{
+ const place=rec('loc-main','location',{name:'Main room'}),jo=rec('emp-1','employee',{name:'J. Ortiz'})
+ test('at a location, or an unknown one',()=>{
+  expect(assetWhere(rec('a1','asset',{location:'loc-main'}),[place])).toBe('At Main room')
+  expect(assetWhere(rec('a1','asset',{location:'gone'}),[place])).toBe('At an unknown location')
+ })
+ test('held by an employee, named when loaded and not when the viewer cannot see people',()=>{
+  expect(assetWhere(rec('a1','asset',{employee:'emp-1'}),[place,jo])).toBe('Held by J. Ortiz')
+  expect(assetWhere(rec('a1','asset',{employee:'emp-1'}),[place])).toBe('Held by an employee')
  })
 })

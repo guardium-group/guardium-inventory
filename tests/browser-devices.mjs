@@ -24,7 +24,8 @@ const screens=[
  ['Movements','#/movements'],['Activity','#/activity'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],['Scan','#/scan'],
 ]
 const panels=[['request','#/requests?status=pending&id='+ids.request.jordan,/Jordan Avery/],['approved request','#/requests?status=approved&id='+ids.request.lee,/Lee Park/],['item','#/catalogue?id='+ids.sku['UNI-JKT-XL'],/Stormtech/],['person','#/people?id='+ids.emp.jordan,/Jordan Avery/],
- ['scan bin','#/scan?code=B-02',/Bin 2/],['scan item','#/scan?code=UNI-LSS-M',/long-sleeve shirt/],['scan unknown code','#/scan?code=NOPE-123',/Not recognised/]]
+ ['scan bin','#/scan?code=B-02',/Bin 2/],['scan item','#/scan?code=UNI-LSS-M',/long-sleeve shirt/],['scan unknown code','#/scan?code=NOPE-123',/Not recognised/],
+ ['edit item with a barcode','#/catalogue?edit='+ids.sku['UNI-LSS-M'],/^Edit/]]
 const shots=process.env.SCREENSHOTS
 if(shots)await mkdir(shots,{recursive:true})
 const demo=await startDemoServer({port:0})

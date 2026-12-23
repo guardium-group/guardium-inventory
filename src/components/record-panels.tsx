@@ -8,7 +8,7 @@ import {History} from './history'
 import {StatusBadge} from './ui/badge'
 import {Sheet,SheetSection} from './ui/sheet'
 import {KeyValue} from './ui/kit'
-import {availableNow,itemBalances,labelText,stockStatus} from '../lib/inventory'
+import {assetWhere,availableNow,itemBalances,labelText,stockStatus} from '../lib/inventory'
 
 type PanelProps={footer?:ReactNode;onClose:()=>void}
 const assetStatus=(s:string)=>s==='available'?'ok':s==='inspection'?'inspection':'open'
@@ -48,8 +48,8 @@ export function LocationPanel({location,footer,onClose}:PanelProps&{location:Rec
 
 export function AssetPanel({asset,footer,onClose}:PanelProps&{asset:RecordRow}){
  const {rows}=useWorkspace()
- const item=rows.find(r=>r.id===asset.data.item),holder=asset.data.employee?rows.find(r=>r.id===asset.data.employee):null,place=rows.find(r=>r.id===asset.data.location)
- return <Sheet open onOpenChange={o=>{if(!o)onClose()}} label={'Asset '+asset.data.tag} title={item?.data.name||'Asset'} chip={<><Icon name="tag" className="size-3.5"/>Asset · {asset.data.tag}</>} badge={<StatusBadge value={assetStatus(asset.data.status)} label={asset.data.status||'new'}/>} subtitle={holder?'Held by '+holder.data.name:'At '+(place?.data.name||'an unknown location')} footer={footer}>
+ const item=rows.find(r=>r.id===asset.data.item)
+ return <Sheet open onOpenChange={o=>{if(!o)onClose()}} label={'Asset '+asset.data.tag} title={item?.data.name||'Asset'} chip={<><Icon name="tag" className="size-3.5"/>Asset · {asset.data.tag}</>} badge={<StatusBadge value={assetStatus(asset.data.status)} label={asset.data.status||'new'}/>} subtitle={assetWhere(asset,rows)} footer={footer}>
   {asset.data.serial&&<SheetSection label="Details"><KeyValue rows={[['Serial',<span className="font-mono text-[13px]">{asset.data.serial}</span>]]}/></SheetSection>}
   <History recordId={asset.id} kind="asset"/>
  </Sheet>

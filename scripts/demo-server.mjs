@@ -319,7 +319,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       if (kind === 'terms') { for (const r of state.records) if (r.kind === 'terms' && r.closed_at === null) r.closed_at = nowIso() }
       if (kind === 'order') { find(data.supplier, 'supplier'); for (const l of data.lines) find(l.item, 'item') }
       if (kind === 'asset') { if (!find(data.item, 'item').data.serialized) throw new Fault('Select a SKU configured for individual asset tracking') }
-      if (!rid) { const next = finish(); assertFree(null, [...codesOf(kind, next)]); return add(kind, kind === 'order' ? { ...data, status: 'open' } : next) }
+      if (!rid) { const next = finish(); assertFree(null, [...codesOf(kind, next)]); saved = next; return add(kind, kind === 'order' ? { ...data, status: 'open' } : next) }
       if (['terms', 'asset', 'order'].includes(kind)) throw new Fault('This record cannot be edited directly')
       const cur = find(rid, kind)
       if (kind === 'item' && Boolean(cur.data.serialized) !== data.serialized) {

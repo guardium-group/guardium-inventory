@@ -666,6 +666,11 @@ describe('barcodes, location codes and one owner per code',()=>{
   expect((await save('location',{name:'Renamed',type:'bin'},loc)).status).toBe(200)
   expect(await stored(loc)).toMatchObject({name:'Renamed',code:'KP'+tag})
  })
+ test('saving a location with an empty code clears it',async()=>{
+  const loc=await newLoc('CLR'+tag)
+  expect((await save('location',{name:'Cleared',type:'bin',code:''},loc)).status).toBe(200)
+  expect(await stored(loc)).not.toHaveProperty('code')
+ })
  test('a save that leaves the keys out logs no barcode or code change',async()=>{
   const it=await newItem('QUIET-'+tag,{barcodes:['QB'+tag]})
   await save('item',itemBody('QUIET-'+tag,{threshold:7}),it)

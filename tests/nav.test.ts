@@ -17,6 +17,11 @@ describe('openTarget',()=>{
   expect(openTarget('site','x',root)).toBeNull()
   expect(openTarget(null,'x',root)).toBeNull()
  })
+ test('an asset needs inventory access',()=>{
+  expect(openTarget('asset','a1',staff(['inventory']))).not.toBeNull()
+  expect(openTarget('asset','a1',staff(['issue']))).toBeNull()
+  expect(openTarget('asset','a1',staff(['purchasing']))).toBeNull()
+ })
  test('null when the section is not visible',()=>{
   expect(openTarget('request','r1',staff(['admin']))).toBeNull()
   expect(openTarget('location','l1',staff(['admin']))).toBeNull()

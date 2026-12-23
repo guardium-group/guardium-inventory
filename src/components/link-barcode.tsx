@@ -44,7 +44,7 @@ export function ConfirmLink({code,item,onCancel,onLinked}:{code:string;item:Reco
    notify('success','Barcode linked.')
    try{await refresh()}catch{/* the link is saved; the next refresh shows it */}
    onLinked()
-  }catch(e){setError(e instanceof ApiError&&e.status===409?e.message:(e as Error).message||'Couldn’t link the barcode.');setBusy(false)}
+  }catch(e){setError(e instanceof ApiError&&e.status===409?e.message:e instanceof TypeError?"No signal. The barcode wasn't linked. Try again when you're back online.":(e as Error).message||'Couldn’t link the barcode.');setBusy(false)}
  }
  return <Dialog.Root open onOpenChange={o=>{if(!o&&!busy)onCancel()}}>
   <Dialog.Portal>
