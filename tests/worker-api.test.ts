@@ -779,7 +779,8 @@ describe('label print log',()=>{
 })
 
 describe('count batch (test point 12)',()=>{
- const C={bin:id(3,1),p:id(3,2),r:id(3,3),t:id(3,4),radio:id(3,5)}
+ const C={bin:id(3,1),p:id(3,2),r:id(3,3),t:id(3,4),radio:id(3,5),u:id(3,6)}
+ const auditRows=async()=>Number((await q('select count(*) n from inventory.audit'))[0].n)
  const route='POST /api/staff/movements/batch'
  const startedAt='2026-12-23T09:00:00-07:00'
  const line=(item:string,counted:number,expected:number)=>({id:uuid(),item,counted,expected})
@@ -799,7 +800,9 @@ describe('count batch (test point 12)',()=>{
  })
  test('increases and decreases carry the reason and the details',async()=>{
   const body=count([line(C.p,11,10),line(C.r,1,3),line(C.t,6,0)])
+  const auditsBefore=await auditRows()
   const res=await expectLogged(route,()=>api('staff/movements/batch',{as:S.issuer,body}),{action:'count.post',actor:S.issuer,record:C.bin})
+  expect(await auditRows()).toBe(auditsBefore+1)
   expect(res.body).toMatchObject({ok:true,unchanged:0})
   expect(res.body.posted).toEqual([
    {id:body.lines[0].id,item:C.p,kind:'increase',quantity:1,reason:'Opening count',before:10,counted:11},
@@ -821,6 +824,17 @@ describe('count batch (test point 12)',()=>{
   expect(again.status).toBe(200)
   expect(again.body).toEqual({replayed:true,posted:first.body.posted,unchanged:0})
   expect([await total(),await audits(),[await stock(C.p),await stock(C.t)]]).toEqual([m,a,stocks])
+ })
+ test('a replay with an upper-cased list id is still a replay',async()=>{
+  const p=(await stock(C.p))!
+  const body=count([line(C.p,p+1,p)])
+  const first=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(first.status).toBe(200)
+  const [m,a]=[await total(),await audits()]
+  const again=await api('staff/movements/batch',{as:S.issuer,body:{...body,id:body.id.toUpperCase()}})
+  expect(again.status).toBe(200)
+  expect(again.body).toEqual({replayed:true,posted:first.body.posted,unchanged:0})
+  expect([await total(),await audits()]).toEqual([m,a])
  })
  test('a stock change during the count is refused and nothing is posted',async()=>{
   const p=(await stock(C.p))!,r=(await stock(C.r))!
@@ -866,6 +880,22 @@ describe('count batch (test point 12)',()=>{
   expect(dup.body.error).toBe('Each item can appear once in a count')
   await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,p+1,p),line(C.p,p+2,p)])}),400)
   expect(await stock(C.p)).toBe(p)
+ })
+ test('a transfer into the bin makes a later count a Stock count',async()=>{
+  await q("insert into inventory.records(id,kind,data) values($1,'item',$2)",[C.u,JSON.stringify({name:'Count U',sku:'COUNT-U',category:'site',threshold:0,requestable:false,serialized:false})])
+  await q('insert into inventory.stock values($1,$2,5,0)',[C.u,R.loc])
+  const moved=await api('staff/movements',{as:S.issuer,body:{id:uuid(),kind:'transfer',item:C.u,location:R.loc,destination:C.bin,quantity:2,reason:'Restock'}})
+  expect(moved.status).toBe(200)
+  expect(await stock(C.u)).toBe(2)
+  const res=await api('staff/movements/batch',{as:S.issuer,body:count([line(C.u,3,2)])})
+  expect(res.status).toBe(200)
+  expect(res.body.posted).toMatchObject([{item:C.u,kind:'increase',quantity:1,reason:'Stock count'}])
+ })
+ test('a record that is not a location and an unknown item are 404 and write nothing',async()=>{
+  const before=await total()
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,1,0)],{location:R.shirt})}),404)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(uuid(),1,0)])}),404)
+  expect(await total()).toBe(before)
  })
 })
 

@@ -395,7 +395,8 @@ app.post('/api/staff/movements',async c=>{
  })
  return c.json({ok:true})
 })
-const countBatch=z.object({id:uuid,kind:z.literal('count'),location:uuid,startedAt:z.iso.datetime({offset:true}),lines:z.array(z.object({id:uuid,item:uuid,counted:z.number().int().min(0).max(1000000),expected:z.number().int().min(0).max(1000000)})).min(1).max(500)})
+const lowerUuid=uuid.transform(s=>s.toLowerCase())
+const countBatch=z.object({id:lowerUuid,kind:z.literal('count'),location:lowerUuid,startedAt:z.iso.datetime({offset:true}),lines:z.array(z.object({id:lowerUuid,item:lowerUuid,counted:z.number().int().min(0).max(1000000),expected:z.number().int().min(0).max(1000000)})).min(1).max(500)})
 type Posted={id:string;item:string;kind:string;quantity:number;reason:string;before:number;counted:number}
 /** Posts a whole stock count at one location. Refused with 409 (nothing written, claim released) if any line's expected figure no longer matches the stock. */
 app.post('/api/staff/movements/batch',async c=>{

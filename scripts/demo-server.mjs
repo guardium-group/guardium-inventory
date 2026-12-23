@@ -524,8 +524,8 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     need(s, 'inventory')
     const raw = v.obj(body, 'body')
     const b = {
-      id: v.uuid(raw.id, 'id'), kind: v.oneOf(raw.kind, 'kind', ['count']), location: v.uuid(raw.location, 'location'), startedAt: v.datetime(raw.startedAt, 'startedAt'),
-      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`), item: v.uuid(l.item, `lines.${i}.item`), counted: v.int(l.counted, `lines.${i}.counted`, 0, 1000000), expected: v.int(l.expected, `lines.${i}.expected`, 0, 1000000) } }),
+      id: v.uuid(raw.id, 'id').toLowerCase(), kind: v.oneOf(raw.kind, 'kind', ['count']), location: v.uuid(raw.location, 'location').toLowerCase(), startedAt: v.datetime(raw.startedAt, 'startedAt'),
+      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), counted: v.int(l.counted, `lines.${i}.counted`, 0, 1000000), expected: v.int(l.expected, `lines.${i}.expected`, 0, 1000000) } }),
     }
     if (new Set(b.lines.map((l) => l.item.toLowerCase())).size < b.lines.length || new Set(b.lines.map((l) => l.id.toLowerCase())).size < b.lines.length) throw new Fault('Each item can appear once in a count')
     return tx(() => {
