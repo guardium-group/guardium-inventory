@@ -1,6 +1,6 @@
 import {Fragment,useCallback,useEffect,useRef,useState} from 'react'
 import {useWorkspace} from '../app/workspace-data'
-import {can} from '../app/nav'
+import {can,openTarget} from '../app/nav'
 import {navigate,replaceParams} from '../app/router'
 import {buttonClass,cn} from '../ui'
 import {Icon,type IconName} from '../components/icons'
@@ -17,7 +17,7 @@ type Account={id:string;name?:string|null;email:string}
 const zone='America/Edmonton'
 const types=[['records','Records'],['stock','Stock'],['requests','Requests'],['orders','Orders'],['access','Staff access'],['exports','Exports'],['retention','Retention'],['labels','Labels'],['notifications','Notifications'],['checks','Site checks']]
 const dayKey=(iso:string)=>new Date(iso).toLocaleDateString('en-CA',{timeZone:zone})
-const actionIcon=(a:string):IconName=>a.startsWith('stock.')?'swap':a.startsWith('request.')?'inbox':a.startsWith('staff.')||a.startsWith('notifications.')?'user':a.startsWith('export.')||a.startsWith('import.')?'file':a.startsWith('retention.')?'clock':'edit'
+const actionIcon=(a:string):IconName=>a.startsWith('stock.')?'swap':a.startsWith('request.')?'inbox':a.startsWith('staff.')||a.startsWith('notifications.')?'user':a.startsWith('export.')||a.startsWith('import.')?'file':a.startsWith('retention.')?'clock':a.startsWith('labels.')?'printer':'edit'
 export function Activity({params}:{params:URLSearchParams}){
  const {staff,rows,api,notify}=useWorkspace()
  const person=params.get('person')||'',type=params.get('type')||'',from=params.get('from')||'',to=params.get('to')||'',q=params.get('q')||'',record=params.get('record')||''
@@ -76,6 +76,10 @@ export function Activity({params}:{params:URLSearchParams}){
  const summary=(e:Entry):string=>{
   const d=e.details as Record<string,unknown>|null
   if(!d||typeof d!=='object')return 'No detail recorded'
+  if(e.action==='labels.printed'&&Array.isArray(d.labels)){
+   const ls=d.labels as {value?:unknown}[],n=typeof d.count==='number'?d.count:ls.length
+   return n+(n===1?' label':' labels')+' · '+ls.slice(0,3).map(l=>l.value).join(', ')+(ls.length>3?'…':'')
+  }
   if(changesOf(d)){const l=describeDetails(d,find);return l.length?l.join(' · '):'No changes'}
   if(e.action.startsWith('stock.')&&d.quantity!==undefined)return '×'+d.quantity+' · '+(d.location?label(d.location):'')+(d.destination?' → '+label(d.destination):'')
   const bits=Object.entries(d).filter(([,v])=>['string','number','boolean'].includes(typeof v)).slice(0,4).map(([k,v])=>fieldLabel(k)+': '+v)
@@ -146,12 +150,13 @@ export function Activity({params}:{params:URLSearchParams}){
 }
 
 function EntrySheet({entry:e,name,lines,hasChanges,fallback,canHold,holding,onHold,onClose}:{entry:Entry;name:(a:Actor)=>string;lines:string[];hasChanges:boolean;fallback:string;canHold:boolean;holding:boolean;onHold:()=>void;onClose:()=>void}){
+ const {staff}=useWorkspace(),target=e.record?openTarget(e.record.kind,e.record.id,staff):null
  const who=name(e.actor),action=actionLabel(e.action,e.details)
  const detailed=e.details!==null&&e.details!==undefined
  return <Sheet open onOpenChange={o=>{if(!o)onClose()}} label={'Activity entry '+e.id} title={e.record?.label||action} chip={<><Icon name="clock" className="size-3.5"/>{action}</>}
   subtitle={<span className="flex items-center gap-2"><Avatar name={who} className="size-5 text-[9px]"/>{who} · {formatDateTime(e.at)}</span>}
   footer={<>{canHold?<button type="button" disabled={holding} className={buttonClass('outline')} onClick={onHold}>{e.hold?'Release hold':'Hold entry'}</button>:<span/>}
-   {e.record?.kind==='item'?<button type="button" className={buttonClass('primary')} onClick={()=>navigate('catalogue',{id:e.record!.id})}>Open record</button>:<button type="button" className={buttonClass('ghost')} onClick={onClose}>Close</button>}</>}>
+   {target?<button type="button" className={buttonClass('primary')} onClick={()=>navigate(target.section,target.params)}>Open record</button>:<button type="button" className={buttonClass('ghost')} onClick={onClose}>Close</button>}</>}>
   <SheetSection label="What changed">
    {!detailed?<p className="text-[14px] text-muted">No detail recorded</p>
    :hasChanges?(lines.length===0?<p className="text-[14px] text-muted">No changes</p>:<ul className="divide-y divide-line">{lines.map((l,i)=><li key={i} className="py-1.5 text-[14px]">{l}</li>)}</ul>)

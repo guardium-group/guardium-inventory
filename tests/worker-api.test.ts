@@ -492,6 +492,15 @@ describe('activity endpoint',()=>{
   const [{due}]=await q<{due:Date}>(`select created_at+interval '1 year' due from inventory.audit where id=$1`,[save.id])// Postgres decides, as the day-of-deletion rule does
   expect(save.removableFrom).toBe(due.toISOString())
  })
+ test('View all on an asset finds its stock entry, whatever case the asset id was sent in',async()=>{
+  const sku='SER-'+tag,it=(await api('staff/records/item',{as:S.manager,body:{data:{...widget,name:'Serial '+tag,sku,serialized:true}}})).body.id
+  const asset=(await api('staff/records/asset',{as:S.manager,body:{data:{tag:'AT-'+tag,item:it,serial:'SN'+tag}}})).body.id
+  const res=await api('staff/movements',{as:S.manager,body:{id:uuid(),kind:'receive',item:it,location:R.loc,quantity:1,reason:'Delivery',asset:asset.toUpperCase()}})
+  expect(res.status).toBe(200)
+  const found=await list('record='+asset)
+  expect(found.status).toBe(200)
+  expect(actions(found)).toContain('stock.receive')
+ })
  test('an entry made on 29 February can be removed on 28 February a year on',async()=>{
   const [leap]=await q<{id:string}>(`insert into inventory.audit(actor,action,created_at) values($1,'labels.leap_day','2028-02-29T12:00:00Z') returning id::text`,[S.revoked])
   expect((await list('type=labels&person='+S.revoked)).body.entries.find((e:any)=>e.id===leap.id).removableFrom).toBe('2029-02-28T12:00:00.000Z')
@@ -625,6 +634,150 @@ describe('activity endpoint',()=>{
  })
 })
 
+describe('barcodes, location codes and one owner per code',()=>{
+ const tag=crypto.randomUUID().slice(0,6).toUpperCase()
+ const itemBody=(sku:string,extra:Record<string,unknown>={})=>({name:'Coded '+sku,sku,size:'',manufacturer:'',category:'office',threshold:1,requestable:false,serialized:false,...extra})
+ const save=(kind:string,data:Record<string,unknown>,rid?:string)=>api('staff/records/'+kind,{as:S.manager,body:{...(rid?{id:rid}:{}),data}})
+ const stored=async(rid:string)=>(await api('staff/records',{as:S.manager})).body.find((r:any)=>r.id===rid).data
+ const newItem=async(sku:string,extra:Record<string,unknown>={})=>(await save('item',itemBody(sku,extra))).body.id as string
+ const newLoc=async(code:string)=>(await save('location',{name:'Loc '+code,type:'bin',code})).body.id as string
+ test('codes are saved in normalised form',async()=>{
+  const loc=await save('location',{name:'Aisle',type:'shelf',code:`a-03${tag} `})
+  expect(loc.status).toBe(200)
+  expect((await stored(loc.body.id)).code).toBe(`A-03${tag}`)
+  const it=await newItem('NORM-'+tag)
+  expect((await save('item',itemBody('NORM-'+tag,{barcodes:['036000291452','0036000291452']}),it)).status).toBe(200)
+  expect((await stored(it)).barcodes).toEqual(['0036000291452'])
+ })
+ test('a new location needs a valid code',async()=>{
+  const none=await save('location',{name:'No code',type:'bin'})
+  expect(none.status).toBe(400);expect(none.body.error).toBe('Add a location code')
+  expect((await save('location',{name:'Blank',type:'bin',code:'  '})).body.error).toBe('Add a location code')
+  const bad=await save('location',{name:'Bad code',type:'bin',code:'A_03'})
+  expect(bad.status).toBe(400);expect(bad.body.error).toBe('Location codes use 1–20 letters, numbers or dashes')
+ })
+ test('an edit that leaves a key out keeps it; an empty value clears it',async()=>{
+  const it=await newItem('KEEP-'+tag,{barcodes:['KB'+tag]})
+  expect((await save('item',itemBody('KEEP-'+tag,{threshold:5}),it)).status).toBe(200)
+  expect((await stored(it)).barcodes).toEqual(['KB'+tag])
+  expect((await save('item',itemBody('KEEP-'+tag,{barcodes:[]}),it)).status).toBe(200)
+  expect(await stored(it)).not.toHaveProperty('barcodes')
+  const loc=await newLoc('KP'+tag)
+  expect((await save('location',{name:'Renamed',type:'bin'},loc)).status).toBe(200)
+  expect(await stored(loc)).toMatchObject({name:'Renamed',code:'KP'+tag})
+ })
+ test('saving a location with an empty code clears it',async()=>{
+  const loc=await newLoc('CLR'+tag)
+  expect((await save('location',{name:'Cleared',type:'bin',code:''},loc)).status).toBe(200)
+  expect(await stored(loc)).not.toHaveProperty('code')
+ })
+ test('a save that leaves the keys out logs no barcode or code change',async()=>{
+  const it=await newItem('QUIET-'+tag,{barcodes:['QB'+tag]})
+  await save('item',itemBody('QUIET-'+tag,{threshold:7}),it)
+  const rows=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.save' order by id",[it])
+  expect(rows.at(-1)!.details.changes).toEqual([{field:'threshold',before:1,after:7}])
+ })
+ test('one owner across SKUs, barcodes, location codes and asset tags',async()=>{
+  const a=await newItem('OWN-A-'+tag,{barcodes:['BC'+tag]})
+  const dup=await save('item',itemBody('BC'+tag))
+  expect(dup.status).toBe(409)
+  expect(dup.body).toEqual({error:`BC${tag} is already used by Coded OWN-A-${tag}`,owner:{kind:'item',id:a,label:'Coded OWN-A-'+tag}})
+  const lowerSku=await save('location',{name:'Clash',type:'bin',code:`own-a-${tag}`.toLowerCase()})
+  expect(lowerSku.status).toBe(409);expect(lowerSku.body.owner).toMatchObject({kind:'item',id:a})
+  const loc=await newLoc('TG'+tag)
+  const serial=await newItem('SER-'+tag,{serialized:true})
+  const asset=await save('asset',{tag:'tg'+tag,item:serial,serial:''})
+  expect(asset.status).toBe(409)
+  expect(asset.body.owner).toEqual({kind:'location',id:loc,label:`Loc TG${tag} (TG${tag})`})
+  const other=await newItem('OWN-B-'+tag)
+  const taken=await save('item',itemBody('OWN-B-'+tag,{barcodes:['BC'+tag]}),other)
+  expect(taken.status).toBe(409);expect(taken.body.owner.id).toBe(a)
+ })
+ test('existing clashes do not block unrelated edits',async()=>{
+  const x=await newItem('CL-X-'+tag),y=await newItem('CL-Y-'+tag)
+  for(const rid of [x,y])await q("update inventory.records set data=data||$2::jsonb where id=$1",[rid,JSON.stringify({barcodes:['CLASH'+tag]})])
+  expect((await save('item',itemBody('CL-X-'+tag,{threshold:9}),x)).status).toBe(200)
+ })
+ test('the log records a barcode change',async()=>{
+  const it=await newItem('LOG-'+tag,{barcodes:['L1'+tag]})
+  await expectLogged('POST /api/staff/records/:kind',()=>save('item',itemBody('LOG-'+tag,{barcodes:['L2'+tag]}),it),{action:'item.save',actor:S.manager,record:it})
+  const rows=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.save' order by id",[it])
+  expect(rows.at(-1)!.details.changes).toEqual([{field:'barcodes',added:['L2'+tag],removed:['L1'+tag]}])
+ })
+ test('an item holds at most 10 barcodes',async()=>{
+  const res=await save('item',itemBody('LIM-'+tag,{barcodes:Array.from({length:11},(_,i)=>`LB${i}${tag}`)}))
+  expect(res.status).toBe(400);expect(res.body.error).toBe('An item can have at most 10 barcodes')
+  const dups=await save('item',itemBody('LIM2-'+tag,{barcodes:Array.from({length:10},(_,i)=>`LC${i}${tag}`).concat(['LC0'+tag.toLowerCase()])}))
+  expect(dups.status).toBe(200)
+  expect((await stored(dups.body.id)).barcodes).toHaveLength(10)
+ })
+ describe('linking one barcode to an item',()=>{
+  const link=(rid:string,code:unknown,as=S.issuer)=>api(`staff/items/${rid}/barcodes`,{as,body:{code}})
+  test('a link is logged, normalised, and touches no other field',async()=>{
+   const it=await newItem('ADD-'+tag)
+   await q("update inventory.records set data=jsonb_set(data,'{name}','\"Edited elsewhere\"') where id=$1",[it])
+   const res=await expectLogged('POST /api/staff/items/:id/barcodes',()=>link(it,' ab'+tag.toLowerCase()+' '),{action:'item.barcode_add',actor:S.issuer,record:it})
+   expect(res.body).toEqual({ok:true,code:'AB'+tag})
+   const data=await stored(it)
+   expect(data.name).toBe('Edited elsewhere');expect(data.barcodes).toEqual(['AB'+tag])
+   const [{details}]=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.barcode_add'",[it])
+   expect(details).toEqual({created:false,changes:[{field:'barcodes',added:['AB'+tag],removed:[]}]})
+  })
+  test('a code on another item names its owner',async()=>{
+   const a=await newItem('OWNA-'+tag,{barcodes:['OB'+tag]}),b=await newItem('OWNB-'+tag)
+   await expectNotLogged(()=>link(b,'ob'+tag),409)
+   const res=await link(b,'OB'+tag)
+   expect(res.body.error).toBe('Already linked to Coded OWNA-'+tag);expect(res.body.owner.id).toBe(a)
+  })
+  test('adding twice, or adding its own SKU, is harmless and logs nothing',async()=>{
+   const it=await newItem('TWICE-'+tag)
+   expect((await link(it,'0012345678905')).status).toBe(200)
+   await expectNotLogged(()=>link(it,'012345678905'),200)
+   await expectNotLogged(()=>link(it,'twice-'+tag),200)
+   expect((await stored(it)).barcodes).toEqual(['0012345678905'])
+  })
+  test('needs inventory, a known item, a real code, and room',async()=>{
+   const it=await newItem('REF-'+tag)
+   await expectNotLogged(()=>link(it,'RF'+tag,S.approver),403)
+   await expectNotLogged(()=>link(uuid(),'RF'+tag),404)
+   await expectNotLogged(()=>link(it,'  '),400)
+   expect((await link(it,'  ')).body.error).toBe('Enter a barcode')
+   const full=await newItem('FULL-'+tag,{barcodes:Array.from({length:10},(_,i)=>`FB${i}${tag}`)})
+   await expectNotLogged(()=>link(full,'FB10'+tag),400)
+   expect((await link(full,'FB10'+tag)).body.error).toBe('An item can have at most 10 barcodes')
+  })
+ })
+})
+
+describe('label print log',()=>{
+ const label=(kind:string,id:string=uuid(),value='SKU-'+id.slice(0,4))=>({kind,id,value})
+ const print=(as:string,labels:ReturnType<typeof label>[],id=uuid())=>({id,printed:new Date().toISOString(),labels})
+ test('a one-label print is logged against that record, with the ids lowercased',async()=>{
+  const l=label('item',R.shirt.toUpperCase(),'SHIRT-M'),body=print(S.issuer,[l])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:R.shirt.toLowerCase()})
+  const [{details}]=await q<{details:any}>("select details from inventory.audit where action='labels.printed' order by id desc limit 1")
+  expect(details).toEqual({count:1,printed:body.printed,labels:[{kind:'item',id:R.shirt.toLowerCase(),value:'SHIRT-M'}]})
+ })
+ test('a several-label print logs no single record, with the count',async()=>{
+  const body=print(S.issuer,[label('item'),label('location'),label('asset')])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:null})
+  const [{details}]=await q<{details:any}>("select details from inventory.audit where action='labels.printed' order by id desc limit 1")
+  expect(details.count).toBe(3)
+ })
+ test('a replay writes no second entry, and the id used by another person is refused',async()=>{
+  const body=print(S.issuer,[label('item')])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:body.labels[0].id})
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body}),200)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.manager,body}),409)
+ })
+ test('staff without stock permissions get 403, and bad label lists get 400, with no entry',async()=>{
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.approver,body:print(S.approver,[label('item')])}),403)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,[])}),400)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,Array.from({length:501},()=>label('item')))}),400)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,[label('item',uuid(),'')])}),400)
+ })
+})
+
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
@@ -632,7 +785,7 @@ describe('route guard',()=>{
  test('every write route is known and has an L2 case that checked its audit entry',()=>{
   const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
   // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add an expectLogged case above, then add it here.
-  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/labels/printed','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
   expect(writes.filter(w=>!covered.has(w)&&!noEntry.includes(w))).toEqual([])
  })
 })

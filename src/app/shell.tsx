@@ -5,7 +5,8 @@ import {Icon} from '../components/icons'
 import {GMark,LiveDot} from '../components/ui/brand'
 import {Alert,Avatar} from '../components/ui/kit'
 import {href} from './router'
-import {roleLabel,visibleSections,type Section} from './nav'
+import {canSeeStock,roleLabel,visibleSections,type Section} from './nav'
+import {primeAudio} from '../lib/scan/feedback'
 import {useWorkspace} from './workspace-data'
 import {formatTime} from '../lib/inventory'
 import {local} from '../offline'
@@ -20,7 +21,7 @@ function Brand(){
  </a>
 }
 function NavList({active,counts,onNavigate,touch}:{active:string;counts:Record<string,number>;onNavigate?:()=>void;touch?:boolean}){
- const {staff}=useWorkspace(),items=visibleSections(staff)
+ const {staff}=useWorkspace(),items=visibleSections(staff).filter(s=>s.menu!==false)
  return <nav aria-label="Inventory sections" className="mt-2">
   {groups.map(g=>{const list=items.filter(s=>s.group===g);if(!list.length)return null;return <div key={g} className="mt-4">
    <p className="eyebrow mb-1.5 flex items-center gap-2 px-2.5 text-[10.5px] text-white/60" aria-hidden="true"><span className="h-px w-3 bg-current"/>{g}</p>
@@ -78,7 +79,8 @@ export function Shell({active,title,counts,onSignOut,children}:{active:string;ti
      <span className="truncate font-semibold text-ink max-lg:sr-only" aria-current="page">{title}</span>
      <span className="font-display text-[15px] font-bold tracking-[-0.01em] text-ink lg:hidden" aria-hidden="true">Guardium <span className="text-muted">Inventory</span></span>
     </nav>
-    <div className="ml-auto flex items-center gap-2 pr-2 text-[12.5px] font-semibold text-muted" role="status">
+    {canSeeStock(staff)&&<a href={href('scan')} onClick={primeAudio} aria-label="Scan" className={buttonClass('outline','md','ml-auto min-h-11 max-sm:size-11 max-sm:p-0')}><Icon name="scan" className="size-4"/><span className="max-sm:hidden">Scan</span></a>}
+    <div className={cn(canSeeStock(staff)?'':'ml-auto','flex items-center gap-2 pr-2 text-[12.5px] font-semibold text-muted')} role="status">
      <LiveDot online={online}/><span className="max-sm:sr-only">{online?'Online':'Offline'}{lastLoaded?' · synced '+formatTime(lastLoaded):''}</span>
     </div>
    </header>

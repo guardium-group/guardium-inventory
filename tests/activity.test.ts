@@ -1,7 +1,16 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel} from '../src/lib/activity'
+import {actionLabel,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel,recordMovements} from '../src/lib/activity'
 
 describe('describeChange',()=>{
+ test('a reordered plain array is no change',()=>{
+  expect(describeChange('item',{barcodes:['A','B']},{barcodes:['B','A']})).toEqual([])
+ })
+ test('an array with additions lists them',()=>{
+  expect(describeChange('item',{barcodes:['A']},{barcodes:['B','A','C']})).toEqual([{field:'barcodes',added:['B','C'],removed:[]}])
+ })
+ test('a reordered array of a non-shown kind still logs the field',()=>{
+  expect(describeChange('site',{checklist:['a','b']},{checklist:['b','a']})).toEqual([{field:'checklist'}])
+ })
  test('shows before and after for item fields that changed, and nothing else',()=>{
   expect(describeChange('item',{name:'Shirt',sku:'SHIRT-M',threshold:2},{name:'Shirt',sku:'SHIRT-M',threshold:5}))
    .toEqual([{field:'threshold',before:2,after:5}])
@@ -85,10 +94,14 @@ describe('recordLabel',()=>{
 })
 
 describe('actionLabel',()=>{
+ test('label prints read as Printed labels',()=>{
+  expect(actionLabel('labels.printed',{count:2})).toBe('Printed labels')
+ })
  test('saves read as added, edited or saved, with a/an',()=>{
   expect(actionLabel('item.save',{created:true,changes:[]})).toBe('Added an item')
   expect(actionLabel('item.save',{created:false,changes:[]})).toBe('Edited an item')
   expect(actionLabel('item.save',null)).toBe('Saved an item')
+  expect(actionLabel('item.barcode_add',{created:false,changes:[]})).toBe('Linked a barcode')
   expect(actionLabel('location.save',{created:true})).toBe('Added a location')
   expect(actionLabel('employee.save',{created:false})).toBe('Edited an employee')
   expect(actionLabel('order.save',undefined)).toBe('Saved an order')
@@ -120,6 +133,9 @@ describe('fieldLabel',()=>{
 })
 
 describe('describeDetails',()=>{
+ test('a linked barcode reads as one added code',()=>{
+  expect(describeDetails({created:false,changes:[{field:'barcodes',added:['4006381333931'],removed:[]}]})).toEqual(['Barcodes: +4006381333931'])
+ })
  test('edits keep one line per change',()=>{
   expect(describeDetails({created:false,changes:[{field:'group'},{field:'threshold',before:2,after:5},{field:'barcodes',added:['1'],removed:['2']}]}))
    .toEqual(['Group changed','Threshold: 2 → 5','Barcodes: +1 −2'])
@@ -184,4 +200,18 @@ describe('movementLine',()=>{
   ['receive',12,'Eli Fraser','Received 12'],['transfer',3,null,'Moved 3'],['increase',2,null,'Increased by 2'],['decrease',2,null,'Decreased by 2'],
   ['clear',2,null,'Cleared 2 from inspection'],['discard',2,null,'Discarded 2'],['consume',2,null,'Used 2'],['lost',2,null,'Marked 2 lost'],['damaged',2,null,'Marked 2 damaged'],['mystery',4,'Eli Fraser','mystery 4'],
  ])('%s %i %s → %s',(kind,quantity,employee,line)=>{expect(movementLine(kind,quantity,employee)).toBe(line)})
+})
+
+describe('recordMovements',()=>{
+ const m=(o:object)=>({item:'i1',location:'l1',destination:null,details:null,...o})
+ const rows=[m({}),m({item:'i2',location:'l2',destination:'l1'}),m({item:'i3',details:{asset:'AbC-1'}})]
+ test('keeps item and location matching',()=>{
+  expect(recordMovements('item','i1',rows)).toEqual([rows[0]])
+  expect(recordMovements('location','l1',rows)).toEqual(rows)
+ })
+ test('finds asset movements by details.asset in any case, and none otherwise',()=>{
+  expect(recordMovements('asset','ABC-1',rows)).toEqual([rows[2]])
+  expect(recordMovements('asset','abc-1',rows)).toEqual([rows[2]])
+  expect(recordMovements('asset','zzz',rows)).toEqual([])
+ })
 })

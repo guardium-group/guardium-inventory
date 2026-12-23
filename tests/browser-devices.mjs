@@ -21,9 +21,11 @@ const devices=[
 ]
 const screens=[
  ['Overview','#/overview'],['Catalogue','#/catalogue'],['Uniform requests','#/requests'],['People','#/people'],
- ['Movements','#/movements'],['Activity','#/activity'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],
+ ['Movements','#/movements'],['Activity','#/activity'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],['Scan','#/scan'],
 ]
-const panels=[['request','#/requests?status=pending&id='+ids.request.jordan,/Jordan Avery/],['approved request','#/requests?status=approved&id='+ids.request.lee,/Lee Park/],['item','#/catalogue?id='+ids.sku['UNI-JKT-XL'],/Stormtech/],['person','#/people?id='+ids.emp.jordan,/Jordan Avery/]]
+const panels=[['request','#/requests?status=pending&id='+ids.request.jordan,/Jordan Avery/],['approved request','#/requests?status=approved&id='+ids.request.lee,/Lee Park/],['item','#/catalogue?id='+ids.sku['UNI-JKT-XL'],/Stormtech/],['person','#/people?id='+ids.emp.jordan,/Jordan Avery/],
+ ['scan bin','#/scan?code=B-02',/Bin 2/],['scan item','#/scan?code=UNI-LSS-M',/long-sleeve shirt/],['scan unknown code','#/scan?code=NOPE-123',/Not recognised/],
+ ['edit item with a barcode','#/catalogue?edit='+ids.sku['UNI-LSS-M'],/^Edit/]]
 const shots=process.env.SCREENSHOTS
 if(shots)await mkdir(shots,{recursive:true})
 const demo=await startDemoServer({port:0})
@@ -105,6 +107,7 @@ try{
    await page.goto(demo.url+'/'+hash)
    const dialog=page.getByRole('dialog',{name:title})
    await dialog.waitFor()
+   if(kind==='scan unknown code')await dialog.getByRole('button',{name:'Link to an item'}).waitFor()
    const box=await dialog.boundingBox()
    check(box&&box.x>=0&&box.x+box.width<=width+1&&box.height<=height+1,`${tag}: ${kind} panel exceeds the viewport (${JSON.stringify(box)})`)
    const m=await page.evaluate(measure)
@@ -115,8 +118,27 @@ try{
    if(shots)await page.screenshot({path:`${shots}/${width}x${height}-panel-${kind}.png`})
    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})
   }
+  // Print labels dialog (click-driven): Catalogue > Locations > Print labels > Choose…
+  {
+   await page.goto(demo.url+'/#/catalogue?tab=location')
+   await page.getByRole('heading',{name:'Catalogue',level:1}).waitFor()
+   await page.getByRole('button',{name:'Print labels',exact:true}).click()
+   const dialog=page.getByRole('dialog',{name:'Print labels'})
+   await dialog.waitFor()
+   await dialog.getByText('Choose…').click()
+   await dialog.getByRole('checkbox').first().waitFor()
+   const box=await dialog.boundingBox()
+   check(box&&box.x>=0&&box.x+box.width<=width+1&&box.height<=height+1,`${tag}: print labels dialog exceeds the viewport (${JSON.stringify(box)})`)
+   const m=await page.evaluate(measure)
+   check(m.overflow<=1,`${tag}: print labels dialog causes sideways scroll`)
+   check(m.bigIcons===0,`${tag}: print labels dialog has ${m.bigIcons} oversized icons`)
+   check(m.csp.length===0,`${tag}: print labels dialog CSP violations ${m.csp.join(', ')}`)
+   check(m.small.length===0,`${tag}: print labels dialog small touch targets: ${m.small.join('; ')}`)
+   if(shots)await page.screenshot({path:`${shots}/${width}x${height}-panel-print-labels.png`})
+   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})
+  }
   await context.close()
-  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels, ${desktopNav?'sidebar':'drawer'} nav`)
+  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels + print labels, ${desktopNav?'sidebar':'drawer'} nav`)
  }
 
  // Permission-filtered navigation and stock visibility.

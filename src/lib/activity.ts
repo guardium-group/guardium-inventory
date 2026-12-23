@@ -15,7 +15,12 @@ export function describeChange(kind:string,before:Record<string,unknown>|null,af
   const b=old[field],a=after[field]
   if((plain(b)||b===undefined)&&(plain(a)||a===undefined)&&(b!==undefined||a!==undefined)&&(Array.isArray(b)||Array.isArray(a)))return {field,...diff((b as unknown[]|undefined)??[],(a as unknown[]|undefined)??[])}
   return {field,...(b!==undefined&&{before:b}),...(a!==undefined&&{after:a})}
- })
+ }).filter(c=>!(c.added&&!c.added.length&&c.removed&&!c.removed.length))
+}
+
+/** The movements that belong in one record's History. Asset ids may be logged in either case. */
+export function recordMovements<M extends {item:string;location:string;destination:string|null;details:Record<string,any>|null}>(kind:'item'|'location'|'asset',id:string,movements:M[]):M[]{
+ return movements.filter(m=>kind==='item'?m.item===id:kind==='location'?m.location===id||m.destination===id:String(m.details?.asset??'').toLowerCase()===id.toLowerCase())
 }
 
 export function describeAccess(before:Access|null,after:Access):Change[]{
@@ -45,7 +50,7 @@ export function recordLabel(kind:string|null,id:string,data:Record<string,unknow
 }
 
 const stockLabels:Record<string,string>={receive:'Received stock',issue:'Issued stock',return:'Returned stock',transfer:'Moved stock',increase:'Increased stock',decrease:'Decreased stock',clear:'Cleared inspection',discard:'Discarded stock',consume:'Used stock',lost:'Marked lost',damaged:'Marked damaged'}
-const otherLabels:Record<string,string>={'staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees'}
+const otherLabels:Record<string,string>={'item.barcode_add':'Linked a barcode','labels.printed':'Printed labels','staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees'}
 const exportLabels:Record<string,string>={employee:'employees',movement:'movements',audit:'activity',request:'requests',check:'site checks',gps:'locations'}
 /** Readable name for an audit action. Unknown actions read as the raw action. */
 export function actionLabel(action:string,details:unknown):string{

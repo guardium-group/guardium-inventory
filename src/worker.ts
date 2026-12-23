@@ -8,6 +8,7 @@ import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from 
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
 import { describeAccess,describeChange,recordLabel,type Access } from './lib/activity'
+import { normaliseCode,isLocationCode } from './lib/scan/codes'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
@@ -15,12 +16,12 @@ type Row={id:string;kind:string;data:Record<string,any>;created_at:string;update
 type Db=ReturnType<typeof drizzle>
 type Tx=Parameters<Parameters<Db['transaction']>[0]>[0]
 const app=new Hono<{Bindings:Env;Variables:{db:Db;staff:Staff}}>()
-class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400){super(message)}}
+class Fault extends Error {constructor(message:string,readonly status:400|401|403|404|409|429|503=400,readonly extra:Record<string,unknown>={}){super(message)}}
 const uuid=z.uuid(), short=z.string().trim().min(1).max(250), blank=z.string().max(250), qty=z.number().int().positive().max(1000000)
 const line=z.object({item:uuid,quantity:qty})
 const schemas={
- item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false)}),
- manufacturer:z.object({name:short}),location:z.object({name:short,type:z.enum(['room','shelf','bin'])}),reason:z.object({name:short}),
+ item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false),barcodes:z.array(z.string().max(250)).max(50).optional()}),
+ manufacturer:z.object({name:short}),location:z.object({name:short,type:z.enum(['room','shelf','bin']),code:z.string().max(40).optional()}),reason:z.object({name:short}),
  employee:z.object({name:short,phone:blank,number:blank,group:blank,ended:z.iso.date().nullable()}),
  site:z.object({name:short,checklist:z.array(short).min(1).max(100)}),
  supplier:z.object({name:short,email:blank,phone:blank,notes:blank}),
@@ -43,6 +44,20 @@ async function add(db:Db|Tx,kind:string,data:unknown){
 }
 async function audit(db:Db|Tx,s:Staff|null,action:string,id:string|null=null,details?:unknown){
  await db.execute(sql`insert into inventory.audit(actor,action,record,details) values(${s?.id??null},${action},${id},${details===undefined?null:j(details)}::jsonb)`)
+}
+/** Every normalised code a record answers to: an item's SKU and barcodes, a location's code, an asset's tag. */
+function codesOf(kind:string,data:Record<string,any>|null|undefined):Set<string>{
+ const out=new Set<string>(),add=(v:unknown)=>{const n=typeof v==='string'?normaliseCode(v):null;if(n)out.add(n)}
+ if(kind==='item'){add(data?.sku);if(Array.isArray(data?.barcodes))data.barcodes.forEach(add)}
+ if(kind==='location')add(data?.code)
+ if(kind==='asset')add(data?.tag)
+ return out
+}
+/** 409 when another record already answers to one of these normalised values. Take pg_advisory_xact_lock(533) first. */
+async function assertCodesFree(tx:Tx,id:string|null,values:string[],message:(v:string,label:string)=>string){
+ if(!values.length)return
+ const rows=await tx.execute<{id:string;kind:string;data:Record<string,any>}>(sql`select id,kind,data from inventory.records where kind in ('item','location','asset')`)
+ for(const v of values)for(const r of rows)if(r.id!==id&&codesOf(r.kind,r.data).has(v)){const label=recordLabel(r.kind,r.id,r.data);throw new Fault(message(v,label),409,{owner:{kind:r.kind,id:r.id,label}})}
 }
 async function claim(tx:Tx,id:string,s:Staff,action:string){
  const r=await tx.execute(sql`insert into inventory.commands(id,actor,action) values(${id},${s.id},${action}) on conflict do nothing returning id`)
@@ -187,23 +202,73 @@ app.post('/api/staff/records/:kind',async c=>{
  if(!Object.hasOwn(schemas,kind))throw new Fault('Unknown record type')
  need(c.var.staff,permissions[kind])
  const b=z.object({id:uuid.optional(),data:z.unknown()}).parse(await c.req.json())
- const data=schemas[kind].parse(b.data)
+ const data=schemas[kind].parse(b.data) as Record<string,any>
+ let barcodes:string[]|undefined,code:string|undefined
+ if(kind==='item'&&data.barcodes!==undefined){
+  const seen=new Set<string>()
+  for(const raw of data.barcodes){const n=normaliseCode(raw);if(!n)throw new Fault(`Barcode "${raw}" isn't valid`);seen.add(n)}
+  if(seen.size>10)throw new Fault('An item can have at most 10 barcodes')
+  barcodes=[...seen]
+ }
+ if(kind==='location'){
+  if(data.code!==undefined){code=normaliseCode(data.code)??'';if(code&&!isLocationCode(code))throw new Fault('Location codes use 1–20 letters, numbers or dashes')}
+  if(!b.id&&!code)throw new Fault('Add a location code')
+ }
+ // Edits keep a stored value when the key is missing: older app copies still send records without it.
+ const finish=(old?:Record<string,any>)=>{
+  const out:Record<string,any>={...data};delete out.barcodes;delete out.code
+  const bc=barcodes??old?.barcodes,cd=code??old?.code
+  if(kind==='item'&&bc?.length)out.barcodes=bc
+  if(kind==='location'&&cd)out.code=cd
+  return out
+ }
+ const free=(v:string,label:string)=>`${v} is already used by ${label}`
  const id=await c.var.db.transaction(async tx=>{
+  if(['item','location','asset'].includes(kind))await tx.execute(sql`select pg_advisory_xact_lock(533)`)
   if(kind==='terms'){await tx.execute(sql`select pg_advisory_xact_lock(511)`);await tx.execute(sql`update inventory.records set closed_at=now() where kind='terms' and closed_at is null`)}
   if(kind==='order'){const order=schemas.order.parse(data);await row(tx,order.supplier,'supplier');for(const l of order.lines)await row(tx,l.item,'item')}
   if(kind==='asset'){const asset=schemas.asset.parse(data);if(!(await row(tx,asset.item,'item',true)).data.serialized)throw new Fault('Select a SKU configured for individual asset tracking')}
-  if(!b.id){const created=await add(tx,kind,data);await audit(tx,c.var.staff,kind+'.save',created,{created:true,changes:describeChange(kind,null,data)});return created}
+  if(!b.id){const next=finish();await assertCodesFree(tx,null,[...codesOf(kind,next)],free);const created=await add(tx,kind,next);await audit(tx,c.var.staff,kind+'.save',created,{created:true,changes:describeChange(kind,null,next)});return created}
   if(['terms','asset','order'].includes(kind))throw new Fault('This record cannot be edited directly')
   const current=await row(tx,b.id,kind,true)
   if(kind==='item'&&Boolean(current.data.serialized)!==schemas.item.parse(data).serialized){
    const used=await tx.execute(sql`select 1 from inventory.stock where item=${b.id} union all select 1 from inventory.records where kind='asset' and data->>'item'=${b.id} limit 1`)
    if(used.length)throw new Fault('Create a separate SKU to change tracking after stock or asset records exist',409)
   }
-  await tx.execute(sql`update inventory.records set data=${j(data)}::jsonb,updated_at=now() where id=${b.id}`)
-  await audit(tx,c.var.staff,kind+'.save',b.id,{created:false,changes:describeChange(kind,current.data,data)})
+  const next=finish(current.data),before=codesOf(kind,current.data)
+  await assertCodesFree(tx,b.id,[...codesOf(kind,next)].filter(v=>!before.has(v)),free)
+  await tx.execute(sql`update inventory.records set data=${j(next)}::jsonb,updated_at=now() where id=${b.id}`)
+  await audit(tx,c.var.staff,kind+'.save',b.id,{created:false,changes:describeChange(kind,current.data,next)})
   return b.id
  })
  return c.json({id})
+})
+app.post('/api/staff/items/:id/barcodes',async c=>{
+ need(c.var.staff,'inventory')
+ const id=uuid.parse(c.req.param('id')),b=z.object({code:z.string().max(250)}).parse(await c.req.json())
+ const code=normaliseCode(b.code)
+ if(!code)throw new Fault('Enter a barcode')
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(533)`)
+  const item=await row(tx,id,'item',true)
+  if(codesOf('item',item.data).has(code))return
+  await assertCodesFree(tx,id,[code],(v,label)=>'Already linked to '+label)
+  if((item.data.barcodes??[]).length>=10)throw new Fault('An item can have at most 10 barcodes')
+  await tx.execute(sql`update inventory.records set data=jsonb_set(data,'{barcodes}',coalesce(data->'barcodes','[]'::jsonb)||${j([code])}::jsonb),updated_at=now() where id=${id}`)
+  await audit(tx,c.var.staff,'item.barcode_add',id,{created:false,changes:[{field:'barcodes',added:[code],removed:[]}]})
+ })
+ return c.json({ok:true,code})
+})
+app.post('/api/staff/labels/printed',async c=>{
+ const s=c.var.staff
+ need(s,'inventory','issue','purchasing','sites')
+ const b=z.object({id:uuid,printed:z.iso.datetime({offset:true}),labels:z.array(z.object({kind:z.enum(['item','location','asset']),id:uuid,value:short})).min(1).max(500)}).parse(await c.req.json())
+ await c.var.db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'labels'))return
+  const labels=b.labels.map(l=>({kind:l.kind,id:l.id.toLowerCase(),value:l.value}))
+  await audit(tx,s,'labels.printed',labels.length===1?labels[0].id:null,{count:labels.length,printed:b.printed,labels})
+ })
+ return c.json({ok:true})
 })
 app.post('/api/staff/requests/:id',async c=>{
  need(c.var.staff,'approve')
@@ -240,7 +305,7 @@ function activityFilter(p:z.infer<typeof activityQuery>,admin:boolean){
  else if(p.person==='system')w.push(sql`a.actor is null and a.action='retention.run'`)
  else if(p.person)w.push(sql`a.actor=${p.person}`)
  if(p.type)w.push(sql`(${sql.join(activityTypes[p.type].map(pat),sql` or `)})`)
- if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
+ if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or lower(a.details->>'asset')=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
  if(p.q){const x=p.q.toLowerCase(),has=(e:ReturnType<typeof sql>)=>sql`strpos(lower(${e}),${x})>0`
   const hit=[has(sql`s.name`),has(sql`case t.kind when 'item' then concat_ws(' ',t.data->>'name',t.data->>'sku',t.data->>'size') when 'location' then concat_ws(' ',t.data->>'name',t.data->>'code') when 'asset' then t.data->>'tag' when 'request' then 'R-'||upper(right(replace(t.id::text,'-',''),4)) when 'order' then 'PO-'||upper(right(replace(t.id::text,'-',''),4)) end`)]
   if(admin)hit.push(has(sql`s.email`))
@@ -325,7 +390,7 @@ app.post('/api/staff/movements',async c=>{
    for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
   }else await updateBalance(tx,b.item,b.location,a,i)
   await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
-  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
+  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset?.toLowerCase()})
  })
  return c.json({ok:true})
 })
@@ -479,7 +544,7 @@ async function expire(env:Env){
 }
 
 app.onError((e,c)=>{
- if(e instanceof Fault)return c.json({error:e.message},e.status)
+ if(e instanceof Fault)return c.json({error:e.message,...e.extra},e.status)
  if(e instanceof z.ZodError)return c.json({error:e.issues.map(x=>x.path.join('.')+': '+x.message).join('; ')},400)
  if((e as {code?:string}).code==='23505')return c.json({error:'Record already exists'},409)
  const causes=[]

@@ -2,6 +2,7 @@ import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,t
 import type {RecordRow,Send,Staff,Stock} from '../api'
 import type {Holding,Movement} from '../lib/inventory'
 import {canSeeMovements,canSeeStock} from './nav'
+import {printLogFor} from '../lib/print-queue'
 
 export type LoadStatus='loading'|'ready'|'error'|'offline'
 type Toast={tone:'success'|'error';text:string;id:number}
@@ -50,6 +51,12 @@ export function WorkspaceProvider({staff,api,email,children}:{staff:Staff;api:Se
   addEventListener('online',up);addEventListener('offline',down)
   return()=>{removeEventListener('online',up);removeEventListener('offline',down)}
  },[refresh])
+ // Label prints made offline are sent on load and whenever the connection returns.
+ useEffect(()=>{
+  const flush=()=>{void printLogFor(staff.id,api).flush().catch(()=>{})}
+  flush();addEventListener('online',flush)
+  return()=>removeEventListener('online',flush)
+ },[staff.id,api])
  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),6000);return()=>clearTimeout(t)},[toast])
  const save=useCallback(async(task:()=>Promise<unknown>,success='Saved.')=>{
   setBusy(true)

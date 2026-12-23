@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState,type FormEvent} from 'react'
+import {Fragment,useEffect,useMemo,useState,type FormEvent} from 'react'
 import type {RecordRow,Send,Staff} from './api'
 import {Button,Card,Field,Input,buttonClass} from './ui'
 import {draftTerms,movementKinds,permissionNames} from './domain'
@@ -12,13 +12,15 @@ import {Overview} from './screens/overview'
 import {Catalogue} from './screens/catalogue'
 import {Requests} from './screens/requests'
 import {People} from './screens/people'
+import {Scan} from './screens/scan'
 import {Settings} from './screens/settings'
 import {Activity} from './screens/activity'
 import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/kit'
 import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
+import {BarcodeField} from './components/barcode-field'
 import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
-import {labelText,printLabel} from './lib/labels'
+import {PrintLabels} from './components/print-labels'
 import {sections} from './app/nav'
 
 export {can}
@@ -45,9 +47,10 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
  return <Shell active={section.id} title={section.label} counts={{requests:pending}} onSignOut={onSignOut}>
   {section.id==='overview'&&<Overview/>}
   {section.id==='catalogue'&&<Catalogue params={route.params}/>}
+  {section.id==='scan'&&<Scan params={route.params}/>}
   {section.id==='requests'&&<Requests params={route.params}/>}
   {section.id==='people'&&<People params={route.params}/>}
-  {section.id==='movements'&&<Movements/>}
+  {section.id==='movements'&&<Movements params={route.params}/>}
   {section.id==='sites'&&<Sites/>}
   {section.id==='purchasing'&&<Purchasing/>}
   {section.id==='reports'&&<Reports/>}
@@ -57,13 +60,13 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
 }
 function useProps():WorkflowProps{const {staff,api,rows,save}=useWorkspace();return {staff,api,rows,save}}
 
-function Movements(){
+function Movements({params}:{params:URLSearchParams}){
  const props=useProps(),{movements,movementAccess,rows,status}=useWorkspace()
  const label=(id:string|null)=>id?rows.find(r=>r.id===id)?.data.name||rows.find(r=>r.id===id)?.data.tag||'Unavailable record':''
  return <>
   <PageHeader title="Movements" description="Receive, issue, return, count and transfer stock. Every movement is recorded in the ledger."/>
   <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-   <Movement {...props}/>
+   <Movement key={(params.get('item')||'')+':'+(params.get('location')||'')} {...props} preset={{item:params.get('item')||undefined,location:params.get('location')||undefined}}/>
    {movementAccess&&<Panel title="Movement history" count={movements.length} id="history-h">
     {status==='loading'?<SkeletonRows/>:movements.length===0?<EmptyState icon="swap" title="No movements yet">Posted movements appear here, newest first.</EmptyState>:
     <ul className="divide-y divide-line">{movements.slice(0,100).map((h:MovementRow)=><li key={h.id} className="px-4 py-2.5 text-[14px]">
@@ -88,45 +91,55 @@ function Reports(){
 }
 
 type Kind='item'|'location'|'manufacturer'|'reason'|'employee'|'site'|'supplier'|'asset'
-export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
-const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',email:'Email',notes:'Notes',group:'Group'}
+export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type','code'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
+const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',code:'Location code',email:'Email',notes:'Notes',group:'Group'}
 const titles:Record<Kind,string>={item:'Catalogue',location:'Stock locations',manufacturer:'Manufacturers',reason:'Return reasons',employee:'Employees',site:'Sites and checklists',supplier:'Suppliers',asset:'Serialized assets'}
 
 /** Add/edit form for one record type. Posts the same payload as before to records/<kind>. */
 export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:WorkflowProps&{kind:Kind;editing?:RecordRow|null;onDone?:()=>void;submitLabel?:string}){
- const data=editing?.data||{}
+ const data=editing?.data||{},[saving,setSaving]=useState(false)
+ // The button stays disabled from the first tap until the labels check and the save have finished.
  async function submit(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();const form=e.currentTarget,values=new FormData(form),next:Record<string,unknown>={}
+  e.preventDefault();if(saving)return;setSaving(true)
+  try{await submitForm(e.currentTarget)}finally{setSaving(false)}
+ }
+ async function submitForm(form:HTMLFormElement){
+  const values=new FormData(form),next:Record<string,unknown>={}
   for(const k of editorFields[kind]){
    const v=String(values.get(k)||'').trim()
-   next[k]=k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
+   next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
   }
-  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.')){form.reset();onDone?.()}
+  if(kind==='item'){try{const b=JSON.parse(String(values.get('barcodes')||'[]'));next.barcodes=Array.isArray(b)?b:[]}catch{next.barcodes=[]}}
+  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),problem=long?await import('./lib/labels').then(m=>{try{return m.barsProblem(long)}catch{return null}},()=>null):null
+  const done=(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.'
+  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),problem==='characters'?'Saved. "'+long+'" has characters a barcode can\'t print, so its labels will show the QR code and text only.':problem==='long'?'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.':done)){form.reset();onDone?.()}
  }
  return <form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{editorFields[kind].map(k=>{
   const check=['requestable','serialized'].includes(k)
   if(check)return <label key={k} className="my-2 flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name={k} defaultChecked={data[k]===true}/>{captions[k]}</label>
-  return <Field key={k} label={captions[k]||k}>
+  if(k==='code')return <Field key={k} label={captions[k]}><Input name="code" required={!editing} pattern="[A-Za-z0-9\-]{1,20}" maxLength={20} autoCapitalize="characters" defaultValue={data.code||''} onInput={e=>{e.currentTarget.value=e.currentTarget.value.toUpperCase()}}/>{editing&&<span className="mt-1 block text-[12.5px] font-normal text-muted">Asked for when you print a label. Letters, numbers and dashes, up to 20.</span>}</Field>
+  return <Fragment key={k}>{k==='threshold'&&kind==='item'&&<BarcodeField defaultValue={Array.isArray(data.barcodes)?data.barcodes:[]}/>}<Field label={captions[k]||k}>
    {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item').filter(i=>i.data.serialized)}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'?'date':k==='threshold'?'number':k==='email'?'email':k==='phone'?'tel':'text'} min={k==='threshold'?0:undefined} defaultValue={data[k]??(k==='threshold'?0:'')}/>}
-  </Field>})}</div>
-  <div className="mt-3 flex flex-wrap gap-2"><button className={buttonClass('primary')}>{submitLabel||(editing?'Save changes':'Add '+(kind==='item'?'item':kind))}</button>{onDone&&<button type="button" className={buttonClass('outline')} onClick={onDone}>Cancel</button>}</div>
+  </Field></Fragment>})}</div>
+  <div className="mt-3 flex flex-wrap gap-2"><button disabled={saving} className={buttonClass('primary')}>{submitLabel||(editing?'Save changes':'Add '+(kind==='item'?'item':kind))}</button>{onDone&&<button type="button" className={buttonClass('outline')} onClick={onDone}>Cancel</button>}</div>
  </form>
 }
 /** Record list with an inline add/edit form, used for secondary record types. */
 export function Editor(props:WorkflowProps&{kind:Kind;editable?:boolean;filter?:string}){
  const {kind,rows,editable=true,filter=''}=props
  const [editing,setEditing]=useState<RecordRow|null>(null),[adding,setAdding]=useState(false)
- const {notify}=useWorkspace()
+ const [printing,setPrinting]=useState<RecordRow[]|null>(null)
  const list=group(rows,kind).filter(r=>!filter||[r.data.name,r.data.sku,r.data.tag,r.data.size].some(v=>String(v||'').toLowerCase().includes(filter.toLowerCase())))
  const open=adding||!!editing
- return <Panel title={titles[kind]} count={list.length} className="mb-5" actions={editable&&!open?<button type="button" className={buttonClass('outline','sm')} onClick={()=>setAdding(true)}><Icon name="plus"/>Add</button>:undefined}>
+ return <Panel title={titles[kind]} count={list.length} className="mb-5" actions={<>{kind==='location'&&list.length>0&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setPrinting(list)}><Icon name="printer"/>Print labels</button>}{editable&&!open&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setAdding(true)}><Icon name="plus"/>Add</button>}</>}>
   {editable&&open&&<div className="border-b border-line bg-paper/50 px-4 py-3"><p className="font-display text-[14px] font-bold">{editing?'Edit '+(editing.data.name||editing.data.tag):'Add '+titles[kind].toLowerCase().replace(/s$/,'')}</p><EditorForm {...props} editing={editing} onDone={()=>{setEditing(null);setAdding(false)}}/></div>}
   {list.length===0?<EmptyState icon="file" title={'No '+titles[kind].toLowerCase()+' yet'}/>:<ul className="divide-y divide-line">{list.map(r=><li key={r.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[14px]">
-   <span className="min-w-0 flex-1"><span className="font-semibold">{r.data.name||r.data.tag}</span>{(r.data.sku||r.data.type||r.data.group||r.data.email)&&<span className="ml-2 font-mono text-[12px] text-muted">{r.data.sku||r.data.type||r.data.group||r.data.email}</span>}{kind==='site'&&<span className="ml-2 text-[12.5px] text-muted">{r.data.checklist?.length} checklist items</span>}</span>
+   <span className="min-w-0 flex-1"><span className="font-semibold">{r.data.name||r.data.tag}</span>{(r.data.sku||r.data.type||r.data.group||r.data.email)&&<span className="ml-2 font-mono text-[12px] text-muted">{r.data.sku||r.data.type||r.data.group||r.data.email}</span>}{kind==='location'&&(r.data.code?<span className="ml-2 font-mono text-[12px] text-muted">{r.data.code}</span>:<span className="ml-2 text-[12.5px] text-muted">no code</span>)}{kind==='site'&&<span className="ml-2 text-[12.5px] text-muted">{r.data.checklist?.length} checklist items</span>}</span>
    {r.data.status&&<StatusBadge value={r.data.status}/>}
-   {(kind==='location'||kind==='asset')&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))} aria-label={'Print label for '+(r.data.name||r.data.tag)}><Icon name="printer"/>Label</button>}
+   {(kind==='location'||kind==='asset')&&<button type="button" className={buttonClass('outline','sm')} onClick={()=>setPrinting([r])} aria-label={'Print label for '+(r.data.name||r.data.tag)}><Icon name="printer"/>Label</button>}
    {editable&&kind!=='asset'&&<button type="button" className={buttonClass('ghost','sm')} onClick={()=>{setAdding(false);setEditing(r)}} aria-label={'Edit '+(r.data.name||r.data.tag)}><Icon name="edit"/>Edit</button>}
   </li>)}</ul>}
+  {printing&&<PrintLabels rows={printing} choose={printing.length>1?list:undefined} onClose={()=>setPrinting(null)}/>}
  </Panel>
 }
 
