@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel,recordMovements} from '../src/lib/activity'
+import {actionLabel,countSummary,countLine,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel,recordMovements} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('a reordered plain array is no change',()=>{
@@ -122,6 +122,7 @@ describe('actionLabel',()=>{
   expect(actionLabel('export.thing',null)).toBe('Exported thing')
  })
  test('an unknown action reads as itself',()=>{expect(actionLabel('labels.print',null)).toBe('labels.print')})
+ test('a posted count reads as Counted stock',()=>{expect(actionLabel('count.post',{list:'c1'})).toBe('Counted stock')})
 })
 
 describe('fieldLabel',()=>{
@@ -200,6 +201,31 @@ describe('movementLine',()=>{
   ['receive',12,'Eli Fraser','Received 12'],['transfer',3,null,'Moved 3'],['increase',2,null,'Increased by 2'],['decrease',2,null,'Decreased by 2'],
   ['clear',2,null,'Cleared 2 from inspection'],['discard',2,null,'Discarded 2'],['consume',2,null,'Used 2'],['lost',2,null,'Marked 2 lost'],['damaged',2,null,'Marked 2 damaged'],['mystery',4,'Eli Fraser','mystery 4'],
  ])('%s %i %s → %s',(kind,quantity,employee,line)=>{expect(movementLine(kind,quantity,employee)).toBe(line)})
+})
+
+describe('countSummary',()=>{
+ test('plural parts, zero parts left out',()=>{
+  expect(countSummary({increases:2,decreases:1,unchanged:1})).toBe('2 increases · 1 decrease · 1 unchanged')
+  expect(countSummary({increases:0,decreases:3,unchanged:0})).toBe('3 decreases')
+ })
+ test('singular increase',()=>{expect(countSummary({increases:1,decreases:0,unchanged:4})).toBe('1 increase · 4 unchanged')})
+ test('all zero reads No changes',()=>{expect(countSummary({increases:0,decreases:0,unchanged:0})).toBe('No changes')})
+ test('missing numbers give an empty string',()=>{
+  expect(countSummary(null)).toBe('')
+  expect(countSummary({})).toBe('')
+  expect(countSummary({increases:1,decreases:'x',unchanged:0})).toBe('')
+ })
+})
+
+describe('countLine',()=>{
+ test('names the location for an item or asset',()=>{expect(countLine({before:10,counted:11},'in B-02')).toBe('Counted in B-02: 10 → 11')})
+ test('names the item for a location',()=>{expect(countLine({before:9,counted:10},'Black sweater · L')).toBe('Counted Black sweater · L: 9 → 10')})
+ test('zero is a number',()=>{expect(countLine({before:0,counted:3},'in B-02')).toBe('Counted in B-02: 0 → 3')})
+ test('null without before, or when counted is not a number',()=>{
+  expect(countLine({counted:3},'in B-02')).toBeNull()
+  expect(countLine({before:3,counted:'3'},'in B-02')).toBeNull()
+  expect(countLine(null,'in B-02')).toBeNull()
+ })
 })
 
 describe('recordMovements',()=>{

@@ -3,7 +3,8 @@ import {useWorkspace} from '../app/workspace-data'
 import {can} from '../app/nav'
 import {href} from '../app/router'
 import {SheetSection} from './ui/sheet'
-import {actionLabel,describeDetails,mergeHistory,movementLine,recordMovements} from '../lib/activity'
+import {actionLabel,countLine,describeDetails,mergeHistory,movementLine,recordMovements} from '../lib/activity'
+import {itemLabel} from './link-barcode'
 import {formatDate,relativeTime} from '../lib/inventory'
 
 type Entry={id:string;at:string;actor:{id:string;name:string|null;email?:string}|{kind:string};action:string;details:unknown}
@@ -22,11 +23,20 @@ export function History({recordId,kind}:{recordId:string;kind:'item'|'location'|
  },[api,recordId,showChanges])
  const mine=movementAccess?recordMovements(kind,recordId,movements):[]
  const lines=mergeHistory(mine,entries,5)
+ // A location's History already knows the place, so a count line names the item; elsewhere it names the location.
+ const countedText=(m:{item:string;location:string;details:Record<string,any>|null}):string|null=>{
+  if(!m.details?.list)return null
+  let target:string
+  if(kind==='location'){const it=rows.find(r=>r.id===m.item);target=it?itemLabel(it):'item'}
+  else{const loc=rows.find(r=>r.id===m.location);target='in '+(loc?(loc.data.code||loc.data.name):'a location')}
+  const line=countLine(m.details,target)
+  return line&&line+(m.details.reason?' · '+m.details.reason:'')
+ }
  if(!movementAccess&&!can(staff,'inventory'))return null
  return <SheetSection label="History" aside={can(staff,'admin')?<a className="text-[13px] font-bold underline-offset-4 hover:underline" href={href('activity',{record:recordId})}>View all</a>:undefined}>
   {lines.length===0?<p className="text-[14px] text-muted">No history yet.</p>:<ul className="divide-y divide-line">{lines.map(l=>{
    const text=l.kind==='movement'
-    ?<>{movementLine(l.movement.kind,l.movement.quantity,l.movement.employee?rows.find(r=>r.id===l.movement.employee)?.data.name:null)} · by {l.movement.actor_name||'a staff member'}</>
+    ?<>{countedText(l.movement)??movementLine(l.movement.kind,l.movement.quantity,l.movement.employee?rows.find(r=>r.id===l.movement.employee)?.data.name:null)} · by {l.movement.actor_name||'a staff member'}</>
     :<>{actionLabel(l.entry.action,l.entry.details)}{describeDetails(l.entry.details)[0]?' · '+describeDetails(l.entry.details)[0]:''} · by {who(l.entry.actor)}</>
    return <li key={l.key} className="flex min-h-10 items-center justify-between gap-3 py-1 text-[13.5px]"><span className="min-w-0">{text}</span><span className="shrink-0 text-muted" title={formatDate(l.at)}>{relativeTime(l.at)}</span></li>
   })}</ul>}
