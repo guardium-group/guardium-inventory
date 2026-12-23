@@ -22,7 +22,7 @@ const singles = [
 ]
 
 export const ids = {
-  manager: uid(0xa01), issuer: uid(0xa02), approver: uid(0xa03), supervisor: uid(0xa04),
+  manager: uid(0xa01), issuer: uid(0xa02), approver: uid(0xa03), supervisor: uid(0xa04), buyer: uid(0xa05),
   mainRoom: uid(0x101), shelfB: uid(0x102), shelfC: uid(0x103), bin2: uid(0x104), bin4: uid(0x105),
   northGate: uid(0x201), riverside: uid(0x202),
   terms: uid(0x301), supplier: uid(0x302), order: uid(0x303),
@@ -62,6 +62,7 @@ export const roles = {
   manager: { id: ids.manager, name: 'K. Osei', superadmin: true, permissions: ['inventory', 'people', 'approve', 'issue', 'sites', 'check', 'purchasing', 'import', 'export', 'gps', 'retention', 'admin'], sites: [] },
   issuer: { id: ids.issuer, name: 'P. Shah', superadmin: false, permissions: ['inventory', 'issue'], sites: [] },
   approver: { id: ids.approver, name: 'M. Chen', superadmin: false, permissions: ['approve'], sites: [] },
+  buyer: { id: ids.buyer, name: 'R. Singh', superadmin: false, permissions: ['purchasing'], sites: [] },
   supervisor: { id: ids.supervisor, name: 'D. Reyes', superadmin: false, permissions: ['check'], sites: [ids.northGate] },
 }
 export const staffFor = (role) => {

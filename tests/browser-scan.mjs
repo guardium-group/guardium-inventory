@@ -12,7 +12,7 @@ import {cameraFile,photoFile,launchWithCamera} from './fake-camera.mjs'
 const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'scan-'))
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
-async function open(browser,path='/#/scan',options={},setup){
+async function open(browser,path='/#/scan',options={},setup,role='manager'){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
  await setup?.(context)
  await context.addInitScript(()=>{window.__csp=[];addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI))})
@@ -20,7 +20,7 @@ async function open(browser,path='/#/scan',options={},setup){
  page.on('console',m=>messages.push(m.text()))
  await page.route('https://challenges.cloudflare.com/**',block)
  demo.reset()
- await page.goto(demo.url+'/__demo?role=manager')
+ await page.goto(demo.url+'/__demo?role='+role)
  await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
  await page.goto(demo.url+path)
  return {context,page,messages}
@@ -183,6 +183,124 @@ try{
    await sheet(page).getByRole('button',{name:'Open record'}).click()
    await sheet(page).getByText('Location · B-02').waitFor()
    console.log('✓ Open record shows the location panel')
+   await context.close()
+  }finally{await browser.close()}
+ }
+
+ // Unknown codes: link an EAN-13 to an item (issuer), then see it in Activity (manager).
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'ean13',value:'5901234123457'}]))
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'issuer')
+   const d=sheet(page)
+   await d.getByRole('heading',{name:'Not recognised'}).waitFor({timeout:20000})
+   await d.getByText('No item, location or asset uses this code yet. Checked again with the latest data.').waitFor()
+   await d.getByText('EAN-13 · 5901234123457').waitFor()
+   await d.getByText("If this is the manufacturer's barcode on a product you stock, link it once and every phone will recognize it from then on.").waitFor()
+   for(const n of ['Type it instead','Scan again'])await d.getByRole('button',{name:n}).waitFor()
+   await d.getByRole('button',{name:'Link to an item'}).click()
+   await d.getByRole('searchbox').fill('shirt')
+   await d.getByRole('button',{name:/Black long-sleeve shirt · M/}).getByText(/UNI-LSS-M · 1 barcode linked/).waitFor()
+   await d.getByRole('button',{name:/Black long-sleeve shirt · L/}).getByText(/UNI-LSS-L · no barcode yet/).waitFor()
+   await d.getByRole('button',{name:/Black long-sleeve shirt · L/}).click()
+   const c=page.getByRole('dialog',{name:'Link this barcode?'})
+   await c.getByText('will find',{exact:false}).waitFor()
+   assert.match(await c.innerText(),/5901234123457 will find Black long-sleeve shirt · L \(UNI-LSS-L\) on every phone\./)
+   await c.getByRole('button',{name:'Cancel'}).waitFor()
+   await c.getByRole('button',{name:'Link barcode'}).click()
+   await page.getByText('Barcode linked.').waitFor()
+   const codes=sheet(page).locator('section').filter({has:page.getByRole('heading',{name:'Codes'})})
+   await codes.getByText('5901234123457').waitFor({timeout:20000})
+   await page.keyboard.press('Escape');await sheet(page).waitFor({state:'detached'})
+   await page.reload() // scan again: a fresh camera reads the same label, now linked
+   await sheet(page).getByRole('heading',{name:'Black long-sleeve shirt'}).waitFor({timeout:20000})
+   assert.match(page.url(),/code=5901234123457/)
+   await page.goto(demo.url+'/__demo?role=manager');await page.getByRole('heading',{name:'Overview',level:1}).waitFor();await page.goto(demo.url+'/#/activity')
+   await page.getByRole('heading',{name:'Activity',level:1}).waitFor()
+   await page.locator('main li').filter({hasText:'Linked a barcode'}).first().waitFor()
+   console.log('✓ unknown EAN-13 → link to an item → panel → scan again → Activity')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A direct link to a known code never says "Not recognised" while records load.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser)
+   await page.addInitScript(()=>{window.__nr=false;new MutationObserver(()=>{if(document.body.innerText.includes('Not recognised'))window.__nr=true}).observe(document,{childList:true,subtree:true,characterData:true})})
+   await page.route('**/api/staff/records',async r=>{await new Promise(x=>setTimeout(x,1500));await r.continue()})
+   await page.goto(demo.url+'/#/scan?code=B-02');await page.reload()
+   await page.getByRole('heading',{name:'Checking this code…'}).waitFor()
+   await sheet(page).getByText('Bin 2').first().waitFor({timeout:20000})
+   assert.equal(await page.evaluate(()=>window.__nr),false,'Not recognised never appeared')
+   console.log('✓ direct link waits for the records')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Offline: cannot check, no Link button.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser)
+   await page.getByLabel('Code').waitFor();await page.waitForTimeout(500)
+   await context.setOffline(true)
+   await page.getByLabel('Code').fill('9999999999994');await page.getByLabel('Code').press('Enter')
+   const d=sheet(page)
+   await d.getByRole('heading',{name:"Couldn't check this code"}).waitFor()
+   await d.getByText(/You're offline\. It isn't in the data loaded at .+\./).waitFor()
+   for(const n of ['Type it instead','Scan again'])await d.getByRole('button',{name:n}).waitFor()
+   assert.equal(await d.getByRole('button',{name:'Link to an item'}).count(),0)
+   await d.getByRole('button',{name:'Type it instead'}).click()
+   await sheet(page).waitFor({state:'detached'})
+   await page.waitForFunction(()=>document.activeElement?.tagName==='INPUT'&&document.activeElement.type==='text')
+   console.log('✓ offline unknown code')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Without inventory: search instead.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'buyer')
+   await page.getByLabel('Code').fill('9999999999994');await page.getByLabel('Code').press('Enter')
+   const d=sheet(page)
+   await d.getByText(/Ask an inventory manager to link this barcode\. Until then, find the item by searching\./).waitFor({timeout:20000})
+   await d.getByText('No item or location uses this code yet.').waitFor()
+   assert.equal(await d.getByRole('button',{name:'Link to an item'}).count(),0)
+   await d.getByRole('button',{name:'Scan again'}).waitFor()
+   await d.getByRole('searchbox').fill('shirt')
+   await d.getByRole('button',{name:/Black long-sleeve shirt · M/}).click()
+   await sheet(page).getByRole('heading',{name:'Black long-sleeve shirt'}).waitFor()
+   console.log('✓ no inventory permission: search instead')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Link mode: from an item panel, and from a camera read of a barcode that belongs elsewhere.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'issuer')
+   await page.getByLabel('Code').fill('uni-lss-m');await page.getByLabel('Code').press('Enter')
+   await sheet(page).getByRole('button',{name:'Link barcode'}).click()
+   await sheet(page).waitFor({state:'detached'})
+   await page.getByText('Scan the manufacturer barcode for Black long-sleeve shirt · M').waitFor()
+   await page.getByLabel('Code').fill('4006381333931');await page.getByLabel('Code').press('Enter')
+   await page.getByText('That barcode is already linked to this item.').waitFor()
+   await page.getByLabel('Code').fill('uni-lss-l');await page.getByLabel('Code').press('Enter')
+   await page.getByText('Already linked to Black long-sleeve shirt · L').waitFor()
+   await page.getByRole('button',{name:'Cancel'}).click()
+   await page.getByText('Scan the manufacturer barcode').waitFor({state:'detached'})
+   console.log('✓ link mode from the item panel: same item, other item, Cancel')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'bars',value:'4006381333931'}]))
+  try{
+   const {context,page}=await open(browser,'/#/scan?link='+ids.sku['UNI-LSS-L'],{},undefined,'issuer')
+   await page.getByText('Already linked to Black long-sleeve shirt · M').waitFor({timeout:20000})
+   assert.equal(await sheet(page).count(),0)
+   console.log('✓ link mode: already linked')
    await context.close()
   }finally{await browser.close()}
  }

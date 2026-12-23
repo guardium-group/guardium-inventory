@@ -9,14 +9,14 @@ export const W=640,H=480,FRAMES=10
 export const y4mHeader=`YUV4MPEG2 W${W} H${H} F10:1 Ip A1:1\n`
 export const frameBytes=6+W*H*3/2
 
-/** White Y plane with each code drawn at whole-pixel modules, stacked/centred; QR 8 px per module, bars 3 px per module, 10+ modules of clear space. */
+/** White Y plane with each code drawn at whole-pixel modules, stacked/centred (type 'bars' is Code 128, 'ean13' is EAN-13); QR 8 px per module, bars 3 px per module, 10+ modules of clear space. */
 export function renderY(codes){
  const y=new Uint8Array(W*H).fill(255)
  const rects=[]
  let top=0
  const blocks=codes.map(c=>{
   if(c.type==='qr'){const q=QR.create(c.value,{errorCorrectionLevel:'M'}),n=q.modules.size,m=8,pad=10*m;return {w:n*m+2*pad,h:n*m+2*pad,draw:(ox,oy)=>{for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.modules.get(r,k))rects.push([ox+pad+k*m,oy+pad+r*m,m,m])}}}
-  const enc={};JsBarcode(enc,c.value,{format:'CODE128'}) // jsbarcode fills enc.encodings
+  const enc={};JsBarcode(enc,c.value,{format:c.type==='ean13'?'EAN13':'CODE128'}) // jsbarcode fills enc.encodings
   const bin=enc.encodings.map(e=>e.data).join(''),m=3,pad=10*m,bh=90
   return {w:bin.length*m+2*pad,h:bh+2*pad,draw:(ox,oy)=>{for(let i=0;i<bin.length;i++)if(bin[i]==='1')rects.push([ox+pad+i*m,oy+pad,m,bh])}}
  })

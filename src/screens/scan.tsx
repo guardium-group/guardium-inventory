@@ -1,4 +1,4 @@
-import {useRef,useState,type FormEvent} from 'react'
+import {useEffect,useRef,useState,type FormEvent} from 'react'
 import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
 import {can} from '../app/nav'
@@ -9,24 +9,43 @@ import {Scanner,loadDecoder,PROBLEM,type ScanState} from '../components/scanner'
 import {Sheet} from '../components/ui/sheet'
 import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
+import {ConfirmLink,ItemSearch,codeChip,itemLabel} from '../components/link-barcode'
 import {normaliseCode} from '../lib/scan/codes'
+import {recordLabel} from '../lib/activity'
 import {feedback,primeAudio} from '../lib/scan/feedback'
-import {itemBalances,resolveCode} from '../lib/inventory'
+import {formatTime,itemBalances,resolveCode} from '../lib/inventory'
 import {labelText,printLabel} from '../lib/labels'
 
-const open=(code:string)=>replaceParams('scan',{code})
+const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
 export function Scan({params}:{params:URLSearchParams}){
- const {rows,stock,staff,notify}=useWorkspace()
- const code=params.get('code')||'',[camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[photoError,setPhotoError]=useState(''),[busy,setBusy]=useState(false)
- const fileRef=useRef<HTMLInputElement>(null)
+ const {rows,stock,staff,notify,status,online,lastLoaded,refresh}=useWorkspace()
+ const code=params.get('code')||'',format=params.get('format')||'',linkId=params.get('link')||'',[camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[photoError,setPhotoError]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState<string|null>(null),[picking,setPicking]=useState(false),[checked,setChecked]=useState('')
+ const asked=useRef('')
+ const fileRef=useRef<HTMLInputElement>(null),typeRef=useRef<HTMLFormElement>(null)
  const result=code?resolveCode(code,rows):null
  const row=result&&result.kind!=='unknown'?result.row:null
- const close=()=>replaceParams('scan',{})
+ const canLink=can(staff,'inventory'),linkItem=linkId?rows.find(r=>r.kind==='item'&&r.id===linkId)??null:null
+ const offline=!online||status==='offline'||status==='error',checking=!!code&&result?.kind==='unknown'&&(status==='loading'||(!offline&&checked!==code))
+ const close=()=>{setPicking(false);replaceParams('scan',linkId?{link:linkId}:{})}
+ // Refresh once for an unknown code (another phone may have just linked it) before saying so.
+ useEffect(()=>{
+  if(!code){asked.current='';setChecked('');return}
+  if(result?.kind!=='unknown'||status==='loading'||offline||asked.current===code)return
+  asked.current=code;void refresh().catch(()=>{}).finally(()=>setChecked(code))
+ })
+ function got(c:string,fmt?:string){
+  if(!linkItem)return open(c,fmt)
+  const r=resolveCode(c,rows)
+  if(r.kind==='unknown')setPending(c)
+  else if(r.kind==='item'&&r.row.id===linkItem.id)notify('success','That barcode is already linked to this item.')
+  else notify('error','Already linked to '+recordLabel(r.kind,r.row.id,r.row.data))
+ }
+ const typeInstead=()=>{close();setTimeout(()=>typeRef.current?.querySelector('input')?.focus(),150)}
  const print=(r:RecordRow)=>{void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))}
  const printButton=(r:RecordRow)=><button type="button" className={buttonClass('outline')} onClick={()=>print(r)}><Icon name="printer"/>Print label</button>
  const back=()=>history.length>1?history.back():navigate('overview')
- function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){setPhotoError('');open(c);setTyped('')}}
+ function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){setPhotoError('');got(c);setTyped('')}}
  async function photo(file:File|undefined){
   if(!file)return
   setBusy(true);setPhotoError('')
@@ -36,7 +55,7 @@ export function Scan({params}:{params:URLSearchParams}){
    if(!reads.length)return setPhotoError('No barcode or QR code found in that photo. Try again closer, or type the code.')
    const first=reads[0],c=normaliseCode(first.rawValue,first.format)
    if(c===null){feedback('problem');return setPhotoError(PROBLEM)}
-   feedback('good');open(c)
+   feedback('good');got(c,first.format)
   }catch{setPhotoError('No barcode or QR code found in that photo. Try again closer, or type the code.')}
   finally{setBusy(false);if(fileRef.current)fileRef.current.value=''}
  }
@@ -53,8 +72,9 @@ export function Scan({params}:{params:URLSearchParams}){
     </>}
     {camera==='unavailable'&&<Alert tone="warning">No camera is available on this device. Type the code instead.</Alert>}
     {camera==='failed'&&<Alert tone="warning">The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.</Alert>}
-    <Scanner paused={!!code} onState={setCamera} onRead={r=>open(r.code)}/>
-    <form onSubmit={find} className="mt-4">
+    {linkItem&&<Alert tone="info" className="mb-3" action={<button type="button" className={buttonClass('outline','sm')} onClick={()=>replaceParams('scan',{})}>Cancel</button>}>Scan the manufacturer barcode for <b>{itemLabel(linkItem)}</b></Alert>}
+    <Scanner paused={!!code||!!pending} onState={setCamera} onRead={r=>got(r.code,r.format)}/>
+    <form ref={typeRef} onSubmit={find} className="mt-4">
      <Field label="Code"><Input value={typed} onChange={e=>setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="font-mono"/></Field>
      <p className="mt-1 text-[13px] text-muted">The value printed under the barcode, a SKU, or an asset tag.</p>
      <div className="mt-3 flex gap-2">
@@ -68,11 +88,29 @@ export function Scan({params}:{params:URLSearchParams}){
     {photoError&&<Alert tone="error" live className="mt-3">{photoError}</Alert>}
    </div>
   </div>
-  {row?.kind==='item'&&<ItemPanel item={row} onClose={close} footer={<>{can(staff,'inventory','issue','purchasing')&&<button type="button" className={buttonClass('primary')} onClick={()=>navigate('movements',{item:row.id,location:itemBalances(row.id,stock,rows).filter(b=>b.kind==='location')[0]?.location})}><Icon name="swap"/>Record a movement</button>}{printButton(row)}</>}/>}
+  {row?.kind==='item'&&<ItemPanel item={row} onClose={close} footer={<>{can(staff,'inventory','issue','purchasing')&&<button type="button" className={buttonClass('primary')} onClick={()=>navigate('movements',{item:row.id,location:itemBalances(row.id,stock,rows).filter(b=>b.kind==='location')[0]?.location})}><Icon name="swap"/>Record a movement</button>}{canLink&&<button type="button" className={buttonClass('outline')} onClick={()=>replaceParams('scan',{link:row.id})}><Icon name="link"/>Link barcode</button>}{printButton(row)}</>}/>}
   {row?.kind==='location'&&<LocationPanel location={row} onClose={close} footer={<>{printButton(row)}<a className={buttonClass('outline')} href={href('catalogue',{location:row.id})}>View in catalogue</a></>}/>}
   {row?.kind==='asset'&&<AssetPanel asset={row} onClose={close} footer={printButton(row)}/>}
-  {result?.kind==='unknown'&&<Sheet open onOpenChange={o=>{if(!o)close()}} title="Not recognised" chip={code} subtitle={<>Nothing in the inventory matches <span className="font-mono">{code}</span>.</>}>
-   <div className="px-5 py-4 text-[14px] text-muted">Check the code, or type it again.</div>
+  {result?.kind==='unknown'&&!picking&&<Sheet open onOpenChange={o=>{if(!o)close()}} title={checking?'Checking this code…':offline?"Couldn't check this code":'Not recognised'} chip={codeChip(code,format)} subtitle={checking?undefined:offline?<>{status==='error'?'The records didn’t load.':"You're offline."}{lastLoaded?<> It isn't in the data loaded at {formatTime(lastLoaded)}.</>:null}</>:<>{canLink?'No item, location or asset uses this code yet. Checked again with the latest data.':'No item or location uses this code yet.'}</>}
+   footer={checking?undefined:offline?<><button type="button" className={buttonClass('outline')} onClick={typeInstead}>Type it instead</button><button type="button" className={buttonClass('primary')} onClick={close}>Scan again</button></>:canLink?undefined:<button type="button" className={buttonClass('outline','md','w-full')} onClick={close}>Scan again</button>}>
+   {checking?<p className="px-5 py-4 text-[14px] text-muted" role="status">Looking it up in the latest records.</p>:offline?<p className="px-5 py-4 text-[14px] text-muted">Type the code again when you’re back online, or scan another label.</p>:canLink?<div className="px-5 py-4">
+    <Alert tone="info">If this is the manufacturer's barcode on a product you stock, link it once and every phone will recognize it from then on.</Alert>
+    <p className="mt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">Code read</p>
+    <p className="mt-1 font-mono text-[22px] tracking-wider">{code}</p>
+    <div className="mt-5 flex flex-col gap-2"><button type="button" className={buttonClass('primary')} onClick={()=>setPicking(true)}><Icon name="link"/>Link to an item</button><button type="button" className={buttonClass('outline')} onClick={typeInstead}>Type it instead</button><button type="button" className={buttonClass('outline')} onClick={close}>Scan again</button></div>
+   </div>:<div className="px-5 py-4">
+    <Alert tone="warning"><b>Ask an inventory manager to link this barcode.</b> Until then, find the item by searching.</Alert>
+    <ItemSearch className="mt-4" rows={rows} onPick={r=>open(normaliseCode(String(r.data.sku))||r.id)}/>
+   </div>}
   </Sheet>}
+  {picking&&result?.kind==='unknown'&&<LinkPicker code={code} rows={rows} onClose={()=>setPicking(false)} onLinked={()=>{setPicking(false);open(code)}}/>}
+  {pending&&linkItem&&<ConfirmLink code={pending} item={linkItem} onCancel={()=>setPending(null)} onLinked={()=>{const c=pending;setPending(null);replaceParams('scan',{code:c})}}/>}
  </div>
+}
+
+function LinkPicker({code,rows,onClose,onLinked}:{code:string;rows:RecordRow[];onClose:()=>void;onLinked:()=>void}){
+ const [chosen,setChosen]=useState<RecordRow|null>(null)
+ return <><Sheet open onOpenChange={o=>{if(!o)onClose()}} title="Link to an item" chip={<><Icon name="link" className="size-3.5"/>{code}</>}>
+  <ItemSearch className="px-5 py-3" rows={rows} onPick={setChosen}/>
+ </Sheet>{chosen&&<ConfirmLink code={code} item={chosen} onCancel={()=>setChosen(null)} onLinked={onLinked}/>}</>
 }
