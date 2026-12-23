@@ -744,6 +744,35 @@ describe('barcodes, location codes and one owner per code',()=>{
  })
 })
 
+describe('label print log',()=>{
+ const label=(kind:string,id:string=uuid(),value='SKU-'+id.slice(0,4))=>({kind,id,value})
+ const print=(as:string,labels:ReturnType<typeof label>[],id=uuid())=>({id,printed:new Date().toISOString(),labels})
+ test('a one-label print is logged against that record, with the ids lowercased',async()=>{
+  const l=label('item',R.shirt.toUpperCase(),'SHIRT-M'),body=print(S.issuer,[l])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:R.shirt.toLowerCase()})
+  const [{details}]=await q<{details:any}>("select details from inventory.audit where action='labels.printed' order by id desc limit 1")
+  expect(details).toEqual({count:1,printed:body.printed,labels:[{kind:'item',id:R.shirt.toLowerCase(),value:'SHIRT-M'}]})
+ })
+ test('a several-label print logs no single record, with the count',async()=>{
+  const body=print(S.issuer,[label('item'),label('location'),label('asset')])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:null})
+  const [{details}]=await q<{details:any}>("select details from inventory.audit where action='labels.printed' order by id desc limit 1")
+  expect(details.count).toBe(3)
+ })
+ test('a replay writes no second entry, and the id used by another person is refused',async()=>{
+  const body=print(S.issuer,[label('item')])
+  await expectLogged('POST /api/staff/labels/printed',()=>api('staff/labels/printed',{as:S.issuer,body}),{action:'labels.printed',actor:S.issuer,record:body.labels[0].id})
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body}),200)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.manager,body}),409)
+ })
+ test('staff without stock permissions get 403, and bad label lists get 400, with no entry',async()=>{
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.approver,body:print(S.approver,[label('item')])}),403)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,[])}),400)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,Array.from({length:501},()=>label('item')))}),400)
+  await expectNotLogged(()=>api('staff/labels/printed',{as:S.issuer,body:print(S.issuer,[label('item',uuid(),'')])}),400)
+ })
+})
+
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
@@ -751,7 +780,7 @@ describe('route guard',()=>{
  test('every write route is known and has an L2 case that checked its audit entry',()=>{
   const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
   // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add an expectLogged case above, then add it here.
-  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/labels/printed','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
   expect(writes.filter(w=>!covered.has(w)&&!noEntry.includes(w))).toEqual([])
  })
 })

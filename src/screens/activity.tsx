@@ -17,7 +17,7 @@ type Account={id:string;name?:string|null;email:string}
 const zone='America/Edmonton'
 const types=[['records','Records'],['stock','Stock'],['requests','Requests'],['orders','Orders'],['access','Staff access'],['exports','Exports'],['retention','Retention'],['labels','Labels'],['notifications','Notifications'],['checks','Site checks']]
 const dayKey=(iso:string)=>new Date(iso).toLocaleDateString('en-CA',{timeZone:zone})
-const actionIcon=(a:string):IconName=>a.startsWith('stock.')?'swap':a.startsWith('request.')?'inbox':a.startsWith('staff.')||a.startsWith('notifications.')?'user':a.startsWith('export.')||a.startsWith('import.')?'file':a.startsWith('retention.')?'clock':'edit'
+const actionIcon=(a:string):IconName=>a.startsWith('stock.')?'swap':a.startsWith('request.')?'inbox':a.startsWith('staff.')||a.startsWith('notifications.')?'user':a.startsWith('export.')||a.startsWith('import.')?'file':a.startsWith('retention.')?'clock':a.startsWith('labels.')?'printer':'edit'
 export function Activity({params}:{params:URLSearchParams}){
  const {staff,rows,api,notify}=useWorkspace()
  const person=params.get('person')||'',type=params.get('type')||'',from=params.get('from')||'',to=params.get('to')||'',q=params.get('q')||'',record=params.get('record')||''
@@ -76,6 +76,10 @@ export function Activity({params}:{params:URLSearchParams}){
  const summary=(e:Entry):string=>{
   const d=e.details as Record<string,unknown>|null
   if(!d||typeof d!=='object')return 'No detail recorded'
+  if(e.action==='labels.printed'&&Array.isArray(d.labels)){
+   const ls=d.labels as {value?:unknown}[],n=typeof d.count==='number'?d.count:ls.length
+   return n+(n===1?' label':' labels')+' · '+ls.slice(0,3).map(l=>l.value).join(', ')+(ls.length>3?'…':'')
+  }
   if(changesOf(d)){const l=describeDetails(d,find);return l.length?l.join(' · '):'No changes'}
   if(e.action.startsWith('stock.')&&d.quantity!==undefined)return '×'+d.quantity+' · '+(d.location?label(d.location):'')+(d.destination?' → '+label(d.destination):'')
   const bits=Object.entries(d).filter(([,v])=>['string','number','boolean'].includes(typeof v)).slice(0,4).map(([k,v])=>fieldLabel(k)+': '+v)

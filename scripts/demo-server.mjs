@@ -518,6 +518,19 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     })
     return { ok: true }
   })
+  staffRoute('POST', '/api/staff/labels/printed', ({ body }, s) => {
+    need(s, 'inventory', 'issue', 'purchasing', 'sites')
+    const raw = v.obj(body, 'body')
+    const b = {
+      id: v.uuid(raw.id, 'id'), printed: v.datetime(raw.printed, 'printed'),
+      labels: v.arr(raw.labels, 'labels', 1, 500).map((l, i) => ({ kind: v.oneOf(l?.kind, `labels.${i}.kind`, ['item', 'location', 'asset']), id: v.uuid(l?.id, `labels.${i}.id`).toLowerCase(), value: v.short(l?.value, `labels.${i}.value`) })),
+    }
+    tx(() => {
+      if (!claim(b.id, s, 'labels')) return
+      audit(s, 'labels.printed', b.labels.length === 1 ? b.labels[0].id : null, { count: b.labels.length, printed: b.printed, labels: b.labels })
+    })
+    return { ok: true }
+  })
   staffRoute('POST', '/api/staff/orders/:id/cancel', ({ params }, s) => {
     need(s, 'purchasing')
     const id = v.uuid(params[0], 'id')

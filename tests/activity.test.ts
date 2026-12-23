@@ -94,6 +94,9 @@ describe('recordLabel',()=>{
 })
 
 describe('actionLabel',()=>{
+ test('label prints read as Printed labels',()=>{
+  expect(actionLabel('labels.printed',{count:2})).toBe('Printed labels')
+ })
  test('saves read as added, edited or saved, with a/an',()=>{
   expect(actionLabel('item.save',{created:true,changes:[]})).toBe('Added an item')
   expect(actionLabel('item.save',{created:false,changes:[]})).toBe('Edited an item')

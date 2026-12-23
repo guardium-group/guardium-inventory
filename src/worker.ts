@@ -259,6 +259,17 @@ app.post('/api/staff/items/:id/barcodes',async c=>{
  })
  return c.json({ok:true,code})
 })
+app.post('/api/staff/labels/printed',async c=>{
+ const s=c.var.staff
+ need(s,'inventory','issue','purchasing','sites')
+ const b=z.object({id:uuid,printed:z.iso.datetime({offset:true}),labels:z.array(z.object({kind:z.enum(['item','location','asset']),id:uuid,value:short})).min(1).max(500)}).parse(await c.req.json())
+ await c.var.db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'labels'))return
+  const labels=b.labels.map(l=>({kind:l.kind,id:l.id.toLowerCase(),value:l.value}))
+  await audit(tx,s,'labels.printed',labels.length===1?labels[0].id:null,{count:labels.length,printed:b.printed,labels})
+ })
+ return c.json({ok:true})
+})
 app.post('/api/staff/requests/:id',async c=>{
  need(c.var.staff,'approve')
  const id=uuid.parse(c.req.param('id')),b=z.object({status:z.enum(['approved','declined']),employee:uuid.optional()}).parse(await c.req.json())
