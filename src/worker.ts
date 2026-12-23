@@ -20,7 +20,7 @@ class Fault extends Error {constructor(message:string,readonly status:400|401|40
 const uuid=z.uuid(), short=z.string().trim().min(1).max(250), blank=z.string().max(250), qty=z.number().int().positive().max(1000000)
 const line=z.object({item:uuid,quantity:qty})
 const schemas={
- item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false),barcodes:z.array(z.string().max(250)).max(10).optional()}),
+ item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false),barcodes:z.array(z.string().max(250)).max(50).optional()}),
  manufacturer:z.object({name:short}),location:z.object({name:short,type:z.enum(['room','shelf','bin']),code:z.string().max(40).optional()}),reason:z.object({name:short}),
  employee:z.object({name:short,phone:blank,number:blank,group:blank,ended:z.iso.date().nullable()}),
  site:z.object({name:short,checklist:z.array(short).min(1).max(100)}),

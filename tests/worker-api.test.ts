@@ -701,10 +701,10 @@ describe('barcodes, location codes and one owner per code',()=>{
  })
  test('an item holds at most 10 barcodes',async()=>{
   const res=await save('item',itemBody('LIM-'+tag,{barcodes:Array.from({length:11},(_,i)=>`LB${i}${tag}`)}))
-  expect(res.status).toBe(400)
-  const dups=await save('item',itemBody('LIM2-'+tag,{barcodes:Array.from({length:9},(_,i)=>`LC${i}${tag}`).concat(['LC0'+tag.toLowerCase()])}))
+  expect(res.status).toBe(400);expect(res.body.error).toBe('An item can have at most 10 barcodes')
+  const dups=await save('item',itemBody('LIM2-'+tag,{barcodes:Array.from({length:10},(_,i)=>`LC${i}${tag}`).concat(['LC0'+tag.toLowerCase()])}))
   expect(dups.status).toBe(200)
-  expect((await stored(dups.body.id)).barcodes).toHaveLength(9)
+  expect((await stored(dups.body.id)).barcodes).toHaveLength(10)
  })
 })
 
