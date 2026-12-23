@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {barModuleMm,barsFit,barsProblem,labelPatterns,labelRects,labelContent,sheetLayout,fitLabelText,MIN_MODULE_MM} from '../src/lib/labels'
+import {barModuleMm,barsFit,barsProblem,labelPatterns,labelRects,labelContent,sheetLayout,fitLabelText,CHAR_SPACE,LABEL,MIN_MODULE_MM} from '../src/lib/labels'
 import {rasterise,readCodes} from './helpers/raster'
 import type {RecordRow} from '../src/api'
 const row=(id:string,kind:string,data:any):RecordRow=>({id,kind,data,created_at:'',updated_at:'',closed_at:null} as any)
@@ -97,6 +97,26 @@ describe('clear space',()=>{
  })
 })
 
+describe('value line fit',()=>{
+ const measure=(t:string,_f:string,size:number)=>t.length*size*0.6/72
+ const room=(LABEL.w*25.4-2*1.5)/25.4,width=(t:string,size:number)=>measure(t,'value',size)+(t.length-1)*CHAR_SPACE
+ const val=(v:string)=>fitLabelText({kind:'item' as const,id:'x',small:'s',big:'b',value:v},measure).value
+ it('keeps a short value at 9.4 pt',()=>expect(val('UNI-LSS-M')).toEqual({text:'UNI-LSS-M',size:9.4}))
+ it('shrinks a 48-character value, keeping every character',()=>{
+  const v='A'.repeat(48),f=val(v)
+  expect(f.size).toBeLessThan(9.4);expect(f.size).toBeGreaterThanOrEqual(6)
+  expect(f.text).toBe(v);expect(width(f.text,f.size)).toBeLessThanOrEqual(room)
+ })
+ it('shrinks a 60-character value to the 6 pt floor and fits',()=>{
+  const f=val('B'.repeat(60))
+  expect(f.size).toBe(6);expect(width(f.text,f.size)).toBeLessThanOrEqual(room)
+ })
+ it('cuts a 250-character value with an ellipsis at 6 pt, and it fits',()=>{
+  const f=val('C'.repeat(250))
+  expect(f.size).toBe(6);expect(f.text.endsWith('…')).toBe(true);expect(f.text.length).toBeLessThan(250)
+  expect(width(f.text,f.size)).toBeLessThanOrEqual(room)
+ })
+})
 describe('text fitting',()=>{
  const measure=(t:string,_f:string,size:number)=>t.length*size*0.6/72
  const c=(small:string,big:string)=>({kind:'item' as const,id:'x',small,big,value:'V'})

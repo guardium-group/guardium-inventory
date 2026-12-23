@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useMemo,useState} from 'react'
 import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
 import {can} from '../app/nav'
@@ -7,6 +7,7 @@ import {Alert} from './ui/kit'
 import {Icon} from './icons'
 import {buttonClass,cn,Field,Input} from '../ui'
 import {printLogFor} from '../lib/print-queue'
+import {printEntries} from '../lib/label-log'
 import type {LabelContent} from '../lib/labels'
 
 type Lib=typeof import('../lib/labels')
@@ -22,18 +23,18 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
   void import('../lib/labels-pdf').then(m=>m.loadLabelFonts()).catch(()=>{})// warm the chunk and the three fonts so a download still prints in them if signal drops
  },[])
  // Records are re-read from the workspace so a location code saved here shows up at once.
- const fresh=(list:RecordRow[])=>list.map(r=>live.find(x=>x.id===r.id)??r)
- const all=fresh(rows),options=choose?fresh(choose):[]
+ const all=useMemo(()=>rows.map(r=>live.find(x=>x.id===r.id)??r),[rows,live]),options=useMemo(()=>choose?choose.map(r=>live.find(x=>x.id===r.id)??r):[],[choose,live])
  const single=all.length===1&&!choose,isLocation=all[0]?.kind==='location'
- const base=choose&&which==='choose'?options.filter(r=>picked.includes(r.id)):all
- const printable=base.filter(r=>r.kind!=='location'||r.data.code),left=base.length-printable.length
- let contents:LabelContent[]=[],pages=0
- if(lib){
-  contents=printable.map(r=>lib.labelContent(r,live))
-  pages=contents.length?lib.sheetLayout(start,contents.length)[contents.length-1].page+1:0
- }
+ const base=useMemo(()=>choose&&which==='choose'?options.filter(r=>picked.includes(r.id)):all,[choose,which,options,picked,all])
+ const printable=useMemo(()=>base.filter(r=>r.kind!=='location'||r.data.code),[base]),left=base.length-printable.length
+ // Recomputed only when the records or the library change, not on every tap of a start slot or checkbox.
+ const {contents,problems}=useMemo(()=>{
+  const cs:LabelContent[]=lib?printable.map(r=>lib.labelContent(r,live)):[]
+  return {contents:cs,problems:lib?cs.map(c=>lib.barsProblem(c.value)):[]}
+ },[lib,printable,live])
+ const pages=lib&&contents.length?lib.sheetLayout(start,contents.length)[contents.length-1].page+1:0
  const n=single?1:printable.length,sheets=single?1:pages
- const problems=lib?contents.map(c=>lib.barsProblem(c.value)):[],noBars=problems.filter(Boolean).length,badChars=noBars>0&&problems.every(p=>p!=='long')
+ const noBars=problems.filter(Boolean).length,badChars=noBars>0&&problems.every(p=>p!=='long')
  const noCode=single&&isLocation&&!all[0].data.code
  const kindWord=all[0]?.kind==='location'?'locations':'items'
  async function saveCode(){
@@ -48,8 +49,9 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
    await downloadLabels(contents,start)
   }catch(e){setBusy(false);return notify('error',(e as Error).message||'The PDF could not be made. Try again.')}
   try{
-   const result=await printLogFor(staff.id,api).record({id:crypto.randomUUID(),printed:new Date().toISOString(),labels:contents.map(c=>({kind:c.kind,id:c.id,value:c.value}))})
-   if(result==='queued')notify('success',"Labels downloaded. The print will be recorded when you're back online.")
+   const log=printLogFor(staff.id,api),results:string[]=[]
+   for(const e of printEntries(contents,new Date().toISOString(),()=>crypto.randomUUID()))results.push(await log.record(e))
+   if(results.includes('queued'))notify('success',"Labels downloaded. The print will be recorded when you're back online.")
   }catch{notify('error','Labels downloaded, but this print could not be logged.')}
   setBusy(false);onClose()
  }

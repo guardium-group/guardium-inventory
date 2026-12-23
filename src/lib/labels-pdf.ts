@@ -2,7 +2,7 @@ import {jsPDF} from 'jspdf'
 import boldUrl from '../assets/fonts/Archivo-Bold.ttf?url'
 import extraBoldUrl from '../assets/fonts/Archivo-ExtraBold.ttf?url'
 import monoUrl from '../assets/fonts/IBMPlexMono-Medium.ttf?url'
-import {LABEL,fitLabelText,labelRects,sheetLayout,type LabelContent} from './labels'
+import {CHAR_SPACE,LABEL,fitLabelText,labelRects,sheetLayout,type LabelContent} from './labels'
 // Only ever imported dynamically: jsPDF and the fonts stay out of the main bundle.
 export type LabelFonts={bold:ArrayBuffer;extraBold:ArrayBuffer;mono:ArrayBuffer}
 /** Fetches the three font files (cached by the service worker after first use); null if any fails, so labels still print in built-in fonts. */
@@ -46,7 +46,9 @@ export async function labelsPdf(labels:LabelContent[],{start,fonts}:{start:numbe
   use('big',t.big.size)
   for(const l of t.big.lines){y+=t.big.size/PT;pdf.text(l,x,y,{baseline:'alphabetic'})}
   use('value',t.value.size)
-  pdf.text(t.value.text,s.x+LABEL.w/2,s.y+1.88,{align:'center',baseline:'alphabetic',charSpace:0.02})
+  // jsPDF's own centring mis-counts charSpace, so centre by hand and draw left-aligned
+  const vx=s.x+LABEL.w/2-(pdf.getTextWidth(t.value.text)+(t.value.text.length-1)*CHAR_SPACE)/2
+  pdf.text(t.value.text,vx,s.y+1.88,{baseline:'alphabetic',charSpace:CHAR_SPACE})
  })
  return pdf
 }

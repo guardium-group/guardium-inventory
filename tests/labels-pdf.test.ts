@@ -1,15 +1,15 @@
 import {describe,expect,it,vi,afterEach} from 'vitest'
-const rects=vi.hoisted(()=>[] as any[][])
+const {rects,texts}=vi.hoisted(()=>({rects:[] as any[][],texts:[] as any[][]}))
 // rect is bound per instance, so record calls through a thin subclass
-vi.mock('jspdf',async(orig)=>{const m:any=await orig();return {...m,jsPDF:class extends m.jsPDF{constructor(...a:any[]){super(...a);const r=this.rect.bind(this);this.rect=(...x:any[])=>{rects.push(x);return r(...x)}}}}})
+vi.mock('jspdf',async(orig)=>{const m:any=await orig();return {...m,jsPDF:class extends m.jsPDF{constructor(...a:any[]){super(...a);const r=this.rect.bind(this);this.rect=(...x:any[])=>{rects.push(x);return r(...x)};const t=this.text.bind(this);this.text=(...x:any[])=>{texts.push(x);return t(...x)}}}}})
 import {readFileSync} from 'node:fs'
 import {jsPDF} from 'jspdf'
 import {labelsPdf,type LabelFonts} from '../src/lib/labels-pdf'
-import {fitLabelText,labelRects,sheetLayout,LABEL,type LabelContent,type Measure} from '../src/lib/labels'
+import {fitLabelText,labelRects,sheetLayout,LABEL,CHAR_SPACE,type LabelContent,type Measure} from '../src/lib/labels'
 const buf=(f:string)=>{const b=readFileSync(new URL(`../src/assets/fonts/${f}`,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer}
 const fonts:LabelFonts={bold:buf('Archivo-Bold.ttf'),extraBold:buf('Archivo-ExtraBold.ttf'),mono:buf('IBMPlexMono-Medium.ttf')}
 const c=(big:string,small='Small line',value='SKU-0001'):LabelContent=>({kind:'item',id:'1',small,big,value})
-afterEach(()=>{rects.length=0})
+afterEach(()=>{rects.length=0;texts.length=0})
 describe('labels pdf',()=>{
  it('embeds Archivo and IBM Plex Mono when fonts are given',async()=>{
   const pdf=await labelsPdf([c('XL')],{start:1,fonts})
@@ -35,6 +35,16 @@ describe('labels pdf',()=>{
  it('builds a sheet whose value has characters Code 128 cannot carry',async()=>{
   const pdf=await labelsPdf([c('M',undefined,'SHIRT–M')],{start:1,fonts:null})
   expect(pdf.getNumberOfPages()).toBe(1)
+ })
+ it('centres the value line on the label, allowing for its letter spacing',async()=>{
+  const value='UNI-LSS-M',slot=sheetLayout(1,1)[0]
+  await labelsPdf([c('M',undefined,value)],{start:1,fonts:null})
+  const call=texts.find(a=>a[0]===value)!,ref=new jsPDF({unit:'in',format:'letter'})
+  ref.setFont('courier','normal');ref.setFontSize(9.4)
+  const want=slot.x+LABEL.w/2-(ref.getTextWidth(value)+(value.length-1)*CHAR_SPACE)/2
+  expect(call[3].align).toBeUndefined()
+  expect(call[3].charSpace).toBe(CHAR_SPACE)
+  expect(call[1]).toBeCloseTo(want,6)
  })
  it('draws exactly labelRects at each slot',async()=>{
   const labels=[c('A-03',undefined,'A-03'),c('M',undefined,'RAD-0042')]

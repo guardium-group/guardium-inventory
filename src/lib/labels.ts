@@ -45,6 +45,7 @@ function code128(value:string){
  if(!/^[\x20-\x7E]+$/.test(value))return ''
  try{const o:any={};JsBarcode(o,value,{format:'CODE128'});return o.encodings.map((e:any)=>e.data).join('') as string}catch{return ''}
 }
+export const CHAR_SPACE=0.02
 const MM=25.4,LABEL_MM=LABEL.w*MM,CLEAR_MM=1.5
 /** Bar module width in mm: up to 0.5, narrowed so 10 modules plus 1.5 mm stay clear each side; null when under MIN_MODULE_MM. */
 export function barModuleMm(value:string):number|null{
@@ -106,7 +107,7 @@ function clamp(lines:string[],max:number,font:'small'|'big',size:number,width:nu
  while(last.length>1&&measure(`${last}…`,font,size)>width)last=last.slice(0,-1)
  return [...lines.slice(0,max-1),`${last.trimEnd()}…`]
 }
-/** Fits the label's text into its column: small 11.5 pt (2 lines), big 42 pt shrinking to 21 pt then 2 lines, value 9.4 pt untouched. */
+/** Fits the label's text into its column: small 11.5 pt (2 lines), big 42 pt shrinking to 21 pt then 2 lines, value 9.4 pt shrinking to 6 pt, then cut with an ellipsis (the QR code still carries all of it). */
 export function fitLabelText(c:LabelContent,measure:Measure){
  const W=LABEL.textW,SMALL=11.5,all=wrap(c.small,'small',SMALL,W,measure)
  let big:{lines:string[];size:number}|undefined
@@ -115,5 +116,9 @@ export function fitLabelText(c:LabelContent,measure:Measure){
  let small=clamp(all,2,'small',SMALL,W,measure)
  const height=(n:number)=>n*SMALL*1.2+4+big.lines.length*big.size
  if(small.length===2&&height(2)>LABEL.textH*72)small=clamp(all,1,'small',SMALL,W,measure)
- return {small:{lines:small,size:11.5 as const},big,value:{text:c.value,size:9.4 as const}}
+ const room=(LABEL_MM-2*CLEAR_MM)/MM,vw=(t:string,size:number)=>measure(t,'value',size)+(t.length-1)*CHAR_SPACE
+ let value={text:c.value,size:9.4}
+ while(vw(value.text,value.size)>room&&value.size>6)value={text:c.value,size:Math.max(6,Math.round((value.size-0.2)*10)/10)}
+ if(vw(value.text,value.size)>room){let t=c.value;while(t.length>1&&vw(`${t}…`,6)>room)t=t.slice(0,-1);value={text:`${t.trimEnd()}…`,size:6}}
+ return {small:{lines:small,size:11.5 as const},big,value}
 }
