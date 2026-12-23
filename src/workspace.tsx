@@ -13,6 +13,7 @@ import {Catalogue} from './screens/catalogue'
 import {Requests} from './screens/requests'
 import {People} from './screens/people'
 import {Settings} from './screens/settings'
+import {Activity} from './screens/activity'
 import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/kit'
 import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
@@ -50,6 +51,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
   {section.id==='sites'&&<Sites/>}
   {section.id==='purchasing'&&<Purchasing/>}
   {section.id==='reports'&&<Reports/>}
+  {section.id==='activity'&&<Activity params={route.params}/>}
   {section.id==='settings'&&<Settings/>}
  </Shell>
 }
@@ -177,11 +179,12 @@ export function Accounts({api,rows,save,staff}:WorkflowProps){
   <Panel title="Accounts" count={accounts.length}>
    <div className="border-b border-line p-2"><button type="button" onClick={()=>{setTemporary(null);setId('')}} className={buttonClass(id?'outline':'primary','md','w-full')}><Icon name="plus"/>New staff account</button></div>
    {err&&<Alert tone="error" className="m-2">{err}</Alert>}
-   <ul className="max-h-[420px] overflow-y-auto">{accounts.map(a=><li key={a.id}><button type="button" onClick={()=>{setTemporary(null);setId(a.id)}} aria-current={a.id===id?'true':undefined} className={'block min-h-12 w-full border-b border-line px-3 py-2 text-left text-[13.5px] last:border-0 '+(a.id===id?'bg-paper':'hover:bg-paper/60')}><span className="block truncate font-semibold">{a.email}</span><span className="text-[12px] text-muted">{a.superadmin?'Superadmin':a.active?'Active':'Disabled'}</span></button></li>)}</ul>
+   <ul className="max-h-[420px] overflow-y-auto">{accounts.map(a=><li key={a.id}><button type="button" onClick={()=>{setTemporary(null);setId(a.id)}} aria-current={a.id===id?'true':undefined} className={'block min-h-12 w-full border-b border-line px-3 py-2 text-left text-[13.5px] last:border-0 '+(a.id===id?'bg-paper':'hover:bg-paper/60')}><span className="block truncate font-semibold">{a.name?a.name+' · '+a.email:a.email}</span><span className="text-[12px] text-muted">{a.superadmin?'Superadmin':a.active?'Active':'Disabled'}</span></button></li>)}</ul>
   </Panel>
   <section className="overflow-hidden rounded-xl border border-line bg-white" aria-label={id?'Edit staff access':'Create staff account'}>
-   <form key={id} onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword?:string;expiresAt?:string}>('accounts',{id:id||undefined,email:f.get('email'),active:f.has('active'),permissions:f.getAll('permissions'),sites:f.getAll('sites')});if(result.temporaryPassword&&result.expiresAt)setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})},id?'Access saved.':'Account created.').then(ok=>{if(ok)load()})}}>
+   <form key={id} onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);setTemporary(null);void save(async()=>{const result=await api<{temporaryPassword?:string;expiresAt?:string}>('accounts',{id:id||undefined,email:f.get('email'),name:f.has('name')?String(f.get('name')||'').trim():undefined,active:f.has('active'),permissions:f.getAll('permissions'),sites:f.getAll('sites')});if(result.temporaryPassword&&result.expiresAt)setTemporary({password:result.temporaryPassword,expiresAt:result.expiresAt})},id?'Access saved.':'Account created.').then(ok=>{if(ok)load()})}}>
     {row('Work email','Sign-in email. It can’t be changed after creation.',<Field label={<span className="sr-only">Work email</span>} className="m-0"><Input type="email" required name="email" readOnly={!!id} defaultValue={selected?.email} className={id?'bg-paper':''}/></Field>)}
+    {row('Name',selected?.superadmin?'Superadmin names are set in the database.':'Optional. Shown in the activity log and on movements.',<Field label={<span className="sr-only">Name</span>} className="m-0"><Input name="name" maxLength={80} defaultValue={selected?.name||''} disabled={!!selected?.superadmin}/></Field>)}
     {row('Account active','Disabling signs the person out everywhere.',<label className="flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name="active" defaultChecked={selected?.active??true}/>Account active</label>)}
     {row('Permissions','What this person can see and change.',<fieldset className="m-0 grid grid-cols-2 gap-x-4 gap-y-1 border-0 p-0 sm:grid-cols-3"><legend className="sr-only">Permissions</legend>{permissionNames.map(p=><label className="flex min-h-10 items-center gap-2 text-[14px]" key={p}><input type="checkbox" name="permissions" value={p} defaultChecked={selected?.permissions.includes(p)}/>{p}</label>)}</fieldset>)}
     {row('Assigned sites','For supervisors without the sites permission.',sites.length?<fieldset className="m-0 flex flex-wrap gap-x-5 border-0 p-0"><legend className="sr-only">Assigned sites</legend>{sites.map(r=><label className="flex min-h-10 items-center gap-2 text-[14px]" key={r.id}><input type="checkbox" name="sites" value={r.id} defaultChecked={selected?.sites.includes(r.id)}/>{r.data.name}</label>)}</fieldset>:<p className="text-[13.5px] text-muted">No sites yet.</p>)}

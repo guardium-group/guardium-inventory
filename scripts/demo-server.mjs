@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep, dirname } from 'node:path'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { z } from 'zod'
 import { buildDataset, roles, staffFor, ids, NOW } from '../tests/fixtures/synthetic.mjs'
 
 const movementKinds = ['receive', 'issue', 'return', 'clear', 'discard', 'consume', 'increase', 'decrease', 'transfer', 'lost', 'damaged']
@@ -18,6 +19,24 @@ const stockDelta = (kind, q) => {
     default: return [0, 0]
   }
 }
+const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
+const actionMatches = (action, pats) => pats.some((x) => (x.startsWith('%') ? action.endsWith(x.slice(1)) : x.endsWith('%') ? action.startsWith(x.slice(0, -1)) : action === x))
+const shortId = (prefix, id) => prefix + '-' + id.replace(/-/g, '').slice(-4).toUpperCase()
+// Mirrors describeChange in src/lib/activity.ts (a small JS copy: keep the two in step). Values only for item, location, manufacturer, reason and asset
+// (all fields) and order (lines and status); field names for everything else. gps is never listed; plain arrays give {added, removed}.
+const canon = (x) => JSON.stringify(x, (_, y) => (y && typeof y === 'object' && !Array.isArray(y) ? Object.fromEntries(Object.keys(y).sort().map((k) => [k, y[k]])) : y))
+const plain = (x) => Array.isArray(x) && x.every((y) => y === null || ['string', 'number', 'boolean'].includes(typeof y))
+const arrayDiff = (b, a) => ({ added: a.filter((x) => !b.includes(x)), removed: b.filter((x) => !a.includes(x)) })
+const describeChange = (kind, before, after) => {
+  const old = before ?? {}, fields = [...Object.keys(after), ...Object.keys(old).filter((k) => !(k in after))]
+  const shows = (f) => ['item', 'location', 'manufacturer', 'reason', 'asset'].includes(kind) || (kind === 'order' && (f === 'lines' || f === 'status'))
+  return fields.filter((f) => f !== 'gps' && canon(old[f]) !== canon(after[f])).map((field) => {
+    if (!shows(field)) return { field }
+    const b = old[field], a = after[field]
+    if ((plain(b) || b === undefined) && (plain(a) || a === undefined) && (b !== undefined || a !== undefined) && (Array.isArray(b) || Array.isArray(a))) return { field, ...arrayDiff(b ?? [], a ?? []) }
+    return { field, ...(b !== undefined && { before: b }), ...(a !== undefined && { after: a }) }
+  })
+}
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
 
@@ -31,6 +50,8 @@ const v = {
   bool: (x, p) => (typeof x === 'boolean' ? x : bad(p, 'Invalid input: expected boolean')),
   int: (x, p, min = 0, max = 1e9) => (Number.isInteger(x) && x >= min && x <= max ? x : bad(p, 'Invalid input: expected integer')),
   date: (x, p) => (x === null || (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) ? x : bad(p, 'Invalid ISO date')),
+  // The worker's z.iso.datetime({ offset: true }): a date-time with Z or a +hh:mm offset.
+  datetime: (x, p) => (typeof x === 'string' && z.iso.datetime({ offset: true }).safeParse(x).success ? x : bad(p, 'Invalid ISO datetime')),
   oneOf: (x, p, list) => (list.includes(x) ? x : bad(p, 'Invalid option')),
   obj: (x, p) => (x && typeof x === 'object' && !Array.isArray(x) ? x : bad(p, 'Invalid input: expected object')),
   arr: (x, p, min, max) => (Array.isArray(x) && x.length >= min && x.length <= max ? x : bad(p, 'Invalid input: expected array')),
@@ -60,10 +81,25 @@ function decodeSub(token) {
 }
 const emailFor = (role) => `${role}@demo.example`
 
+// A few entries at fixed times before the fixture NOW, so the Activity page isn't empty on first load.
+function seedAudit(data) {
+  const ago = (hours) => new Date(Date.parse(NOW) - hours * 3600000).toISOString()
+  const cap = data.records.find((r) => r.kind === 'item' && r.data.sku === 'UNI-CAP-OS')
+  const employee = data.records.find((r) => r.kind === 'employee')
+  const request = data.records.find((r) => r.kind === 'request')
+  const entries = [
+    { actor: null, action: 'request.submitted', record: request.id, details: { created: true, changes: Object.keys(request.data).map((field) => ({ field })) }, created_at: ago(72) },
+    { actor: ids.issuer, action: 'stock.receive', record: '00000000-0000-4000-8000-000000000f01', details: { item: cap.id, location: ids.mainRoom, quantity: 12 }, created_at: ago(48) },
+    { actor: ids.manager, action: 'item.save', record: cap.id, details: { created: false, changes: [{ field: 'threshold', before: 2, after: 5 }] }, created_at: ago(24) },
+    { actor: ids.manager, action: 'employee.save', record: employee.id, details: { created: false, changes: [{ field: 'group' }] }, created_at: ago(2) },
+  ]
+  return entries.map((e, i) => ({ id: i + 1, ...e }))
+}
+
 function freshState(role) {
   const data = buildDataset()
   const accounts = Object.keys(roles).map((r) => ({ ...staffFor(r), email: emailFor(r), active: true, auth_after: 0 }))
-  return { ...data, accounts, role, commands: new Map(), audit: [], holds: {}, tokens: new Map() }
+  return { ...data, accounts, role, commands: new Map(), audit: seedAudit(data).reverse(), holds: {}, tokens: new Map() }
 }
 
 /** Minimal parser for Cloudflare `_headers` files: path patterns (with *) followed by indented `Name: value` lines. */
@@ -103,7 +139,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     state.records.unshift({ id, kind, data, created_at: t, updated_at: t, closed_at: null })
     return id
   }
-  const audit = (s, action, record = null) => state.audit.unshift({ id: state.audit.length + 1, actor: s.id, action, record, created_at: nowIso() })
+  const audit = (s, action, record = null, details = null) => state.audit.unshift({ id: state.audit.length + 1, actor: s?.id ?? null, action, record, details: details ?? null, created_at: nowIso() })
   const can = (s, ...p) => s.superadmin || p.some((x) => s.permissions.includes(x))
   const need = (s, ...p) => { if (!can(s, ...p)) throw new Fault('Permission required', 403) }
   const siteAccess = (s, id) => can(s, 'sites') || s.sites.includes(id)
@@ -150,7 +186,9 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     return tx(() => {
       if (new Set(data.lines.map((l) => l.item)).size !== data.lines.length) throw new Fault('Combine duplicate item lines')
       for (const l of data.lines) { const r = find(l.item, 'item'); if (!r.data.requestable || r.data.category !== 'uniform') throw new Fault('Item is unavailable for requests') }
-      return [{ id: add('request', { ...data, status: 'pending', issued: {} }) }, 201]
+      const created = add('request', { ...data, status: 'pending', issued: {} })
+      audit(null, 'request.submitted', created, { created: true, changes: describeChange('request', null, find(created, 'request').data) })
+      return [{ id: created }, 201]
     })
   })
   route('POST', '/api/onboarding/password', () => ({ ok: true }))
@@ -169,6 +207,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       id: v.opt(v.uuid)(b.id, 'id'), email: typeof b.email === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email) ? b.email : bad('email', 'Invalid email address'),
       active: v.bool(b.active, 'active'), permissions: v.arr(b.permissions, 'permissions', 0, 100).map((p, i) => v.oneOf(p, `permissions.${i}`, permissionNames)),
       sites: v.arr(b.sites, 'sites', 0, 100).map((x, i) => v.uuid(x, `sites.${i}`)),
+      name: b.name === undefined ? undefined : typeof b.name === 'string' && b.name.trim().length <= 80 ? b.name.trim() : bad('name', 'Invalid string: at most 80 characters'),
     }
     if (input.id === s.id) throw new Fault('Account change is restricted', 403)
     let id = input.id, initial = null
@@ -178,9 +217,20 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       initial = { password: randomBytes(9).toString('base64url'), expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() }
     }
     const existing = state.accounts.find((a) => a.id === id)
-    if (existing) { if (!existing.superadmin) Object.assign(existing, { active: input.active, permissions: input.permissions, sites: input.sites }) }
-    else state.accounts.push({ id, email: input.email, active: input.active, superadmin: false, permissions: input.permissions, sites: input.sites, auth_after: 0 })
-    audit(s, 'staff.access', id)
+    const before = existing && { active: existing.active, permissions: existing.permissions, sites: existing.sites, name: existing.name ?? null }
+    if (existing) { if (!existing.superadmin) Object.assign(existing, { active: input.active, permissions: input.permissions, sites: input.sites }, input.name === undefined ? {} : { name: input.name || null }) }
+    else state.accounts.push({ id, email: input.email, active: input.active, superadmin: false, permissions: input.permissions, sites: input.sites, name: input.name || null, auth_after: 0 })
+    if (!existing?.superadmin) {
+      const next = { active: input.active, permissions: input.permissions, sites: input.sites, name: input.name === undefined ? before?.name ?? null : input.name || null }
+      const changes = []
+      if (before?.active !== next.active) changes.push({ field: 'active', ...(before && { before: before.active }), after: next.active })
+      for (const field of ['permissions', 'sites']) {
+        const was = before?.[field] ?? [], added = next[field].filter((x) => !was.includes(x)), removed = was.filter((x) => !next[field].includes(x))
+        if (added.length || removed.length) changes.push({ field, added, removed })
+      }
+      if ((before?.name ?? null) !== next.name) changes.push({ field: 'name' })
+      audit(s, 'staff.access', id, { created: !existing, changes })
+    }
     return initial ? { id, temporaryPassword: initial.password, expiresAt: initial.expiresAt } : { id }
   })
   staffRoute('POST', '/api/staff/accounts/:id/temporary-password', ({ params }, s) => {
@@ -211,6 +261,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     const b = v.obj(body, 'body')
     const rid = v.opt(v.uuid)(b.id, 'id')
     const data = schemas[kind](v.obj(b.data, 'data'))
+    let previous = null
     const id = tx(() => {
       if (kind === 'terms') { for (const r of state.records) if (r.kind === 'terms' && r.closed_at === null) r.closed_at = nowIso() }
       if (kind === 'order') { find(data.supplier, 'supplier'); for (const l of data.lines) find(l.item, 'item') }
@@ -221,10 +272,11 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       if (kind === 'item' && Boolean(cur.data.serialized) !== data.serialized) {
         if (state.stock.some((x) => x.item === rid) || state.records.some((r) => r.kind === 'asset' && r.data.item === rid)) throw new Fault('Create a separate SKU to change tracking after stock or asset records exist', 409)
       }
+      previous = cur.data
       cur.data = kind === 'asset' ? data : data; cur.updated_at = nowIso()
       return rid
     })
-    audit(s, kind + '.save', id)
+    audit(s, kind + '.save', id, { created: !rid, changes: describeChange(kind, previous, data) })
     return { id }
   })
   staffRoute('POST', '/api/staff/requests/:id', ({ params, body }, s) => {
@@ -243,7 +295,73 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     return { ok: true }
   })
   staffRoute('GET', '/api/staff/stock', (c, s) => { need(s, 'inventory', 'issue', 'purchasing', 'sites'); return state.stock })
-  staffRoute('GET', '/api/staff/movements', (c, s) => { need(s, 'inventory', 'issue'); return [...state.movements].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 500) })
+  staffRoute('GET', '/api/staff/movements', (c, s) => { need(s, 'inventory', 'issue'); return [...state.movements].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 500).map((m) => ({ ...m, actor_name: state.accounts.find((a) => a.id === m.actor)?.name ?? null })) })
+  // Mirrors GET /api/staff/activity in worker.ts.
+  const activityQuery = (q) => {
+    const out = { limit: 50 }
+    if (q.person !== undefined) out.person = ['public', 'system'].includes(q.person) ? q.person : v.uuid(q.person, 'person')
+    if (q.type !== undefined) out.type = v.oneOf(q.type, 'type', Object.keys(activityTypes))
+    if (q.record !== undefined) out.record = v.uuid(q.record, 'record').toLowerCase()
+    if (q.q !== undefined) out.q = q.q.length <= 100 ? q.q.toLowerCase() : bad('q', 'Invalid string: at most 100 characters')
+    for (const k of ['from', 'to']) if (q[k] !== undefined) out[k] = Date.parse(v.datetime(q[k], k))
+    if (q.before !== undefined) out.before = /^\d{1,18}$/.test(q.before) ? Number(q.before) : bad('before', 'Invalid string: must match pattern')
+    if (q.limit !== undefined) out.limit = v.int(Number(q.limit), 'limit', 1, 200)
+    return out
+  }
+  const recordText = (r) => r.kind === 'item' ? [r.data.name, r.data.sku, r.data.size].filter(Boolean).join(' ') : r.kind === 'location' ? [r.data.name, r.data.code].filter(Boolean).join(' ') : r.kind === 'asset' ? r.data.tag : r.kind === 'request' ? shortId('R', r.id) : r.kind === 'order' ? shortId('PO', r.id) : ''
+  const recordLabel = (r) => {
+    const d = r.data, text = (x) => (typeof x === 'string' ? x : '')
+    if (r.kind === 'item') return text(d.name) + (text(d.size) ? ' · ' + text(d.size) : '')
+    if (r.kind === 'location') return text(d.name) + (text(d.code) ? ' (' + text(d.code) + ')' : '')
+    if (r.kind === 'asset') return text(d.tag)
+    if (r.kind === 'request') return shortId('R', r.id)
+    if (r.kind === 'order') return shortId('PO', r.id)
+    if (r.kind === 'employee') return 'Employee ' + shortId('E', r.id)
+    if (['manufacturer', 'reason', 'supplier', 'site'].includes(r.kind)) return text(d.name)
+    if (r.kind === 'terms') return 'Terms of issue'
+    if (r.kind === 'check') return 'Site check'
+    return 'Removed record'
+  }
+  staffRoute('GET', '/api/staff/activity', ({ query }, s) => {
+    const p = activityQuery(query), admin = can(s, 'admin')
+    if (!admin) {
+      const r = p.record && can(s, 'inventory') ? state.records.find((x) => x.id === p.record) : undefined
+      if (!r || !['item', 'location', 'asset'].includes(r.kind)) throw new Fault('Permission required', 403)
+    }
+    const view = (a) => {
+      const m = state.movements.find((x) => x.id === a.record), isUuid = (x) => typeof x === 'string' && UUID.test(x)
+      const item = a.action.startsWith('stock.') ? (isUuid(a.details?.item) ? a.details.item : m?.item ?? null) : null
+      const tid = a.action.startsWith('stock.') ? item : m ? m.item : a.record
+      return { a, m, item, t: tid && state.records.find((x) => x.id === tid), actor: a.actor && state.accounts.find((x) => x.id === a.actor) }
+    }
+    const rows = state.audit.map(view).filter(({ a, m, item, t, actor }) => {
+      if (p.person === 'public') { if (a.actor || a.action !== 'request.submitted') return false }
+      else if (p.person === 'system') { if (a.actor || a.action !== 'retention.run') return false }
+      else if (p.person && a.actor !== p.person) return false
+      if (p.type && !actionMatches(a.action, activityTypes[p.type])) return false
+      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record)
+        || (!a.details && a.action.startsWith('stock.') && m && [m.item, m.location, m.destination].includes(p.record)))) return false
+      if (p.q && ![actor?.name, t ? recordText(t) : '', admin ? actor?.email : ''].some((x) => (x ?? '').toLowerCase().includes(p.q))) return false
+      const at = Date.parse(a.created_at)
+      return !(p.from !== undefined && at < p.from) && !(p.to !== undefined && at >= p.to) && !(p.before !== undefined && a.id >= p.before)
+    }).sort((x, y) => y.a.id - x.a.id).slice(0, p.limit)
+    const entries = rows.map(({ a, item, t, actor }) => {
+      const rid = item ?? a.record, due = new Date(a.created_at)
+      // Postgres `+ interval '1 year'` maps 29 February to 28 February; setUTCFullYear alone would give 1 March.
+      if (due.getUTCMonth() === 1 && due.getUTCDate() === 29) due.setUTCDate(28)
+      due.setUTCFullYear(due.getUTCFullYear() + 1)
+      // A staff.* entry's record is a staff account: its name, else (admins only) its email.
+      const ts = a.action.startsWith('staff.') && a.record ? state.accounts.find((x) => x.id === a.record) : undefined
+      const staffRecord = ts ? { id: ts.id, kind: 'staff', label: ts.name || (admin && ts.email) || 'Staff account' } : { id: a.record, kind: null, label: 'Removed account' }
+      return {
+        id: String(a.id), at: new Date(a.created_at).toISOString(),
+        actor: a.actor ? { id: a.actor, name: actor?.name ?? null, ...(admin && { email: actor?.email }) } : { kind: a.action === 'request.submitted' ? 'public' : 'system' },
+        action: a.action, record: t ? { id: t.id, kind: t.kind, label: recordLabel(t) } : a.action.startsWith('staff.') && a.record ? staffRecord : rid ? { id: rid, kind: null, label: 'Removed record' } : null,
+        details: a.details, hold: Boolean(state.holds[a.id + ':audit']), removableFrom: due.toISOString(),
+      }
+    })
+    return { entries, next: entries.length === p.limit ? entries.at(-1).id : null }
+  })
   // Mirrors GET /api/staff/holdings in worker.ts: issued minus returned, lost and damaged over the full history.
   staffRoute('GET', '/api/staff/holdings', (c, s) => {
     need(s, 'inventory', 'issue')
@@ -323,7 +441,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       } else updateBalance(b.item, b.location, a, i)
       const details = JSON.parse(JSON.stringify({ reason: b.reason, condition: b.condition, terms: b.terms, signature: b.signature, accepted: b.accepted, order: b.order, request: b.request, asset: b.asset }))
       state.movements.unshift({ id: b.id, item: b.item, location: b.location, destination: b.destination ?? null, employee: b.employee ?? null, actor: s.id, kind: b.kind, quantity: b.quantity, details, created_at: nowIso() })
-      audit(s, 'stock.' + b.kind, b.id)
+      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item.toLowerCase(), location: b.location.toLowerCase(), destination: b.destination?.toLowerCase(), quantity: b.quantity, request: b.request, order: b.order, asset: b.asset })))
     })
     return { ok: true }
   })
@@ -369,8 +487,11 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   })
   staffRoute('GET', '/api/staff/push/key', () => ({ publicKey: undefined }))
   staffRoute('POST', '/api/staff/push/subscribe', () => { throw new Fault('Browser notifications are not configured', 503) })
-  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }) => {
+  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }, s) => {
     if (!body || typeof body.endpoint !== 'string') bad('endpoint', 'Invalid URL')
+    // As the worker: an entry only when this person's subscription was actually removed. (Subscribing is refused here, so the map starts empty.)
+    state.pushSubscriptions ??= new Map()
+    if (state.pushSubscriptions.get(body.endpoint) === s.id) { state.pushSubscriptions.delete(body.endpoint); audit(s, 'notifications.off') }
     return { ok: true }
   })
 
@@ -405,7 +526,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     if (!exportAllowed(s, b.kind)) throw new Fault('Permission required', 403)
     if (b.kind === 'check' || b.kind === 'gps') { if (!siteAccess(s, find(b.id, 'check').data.site)) throw new Fault('Site access required', 403) }
     state.holds[b.id + ':' + b.kind] = b.hold
-    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id)
+    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id, { kind: b.kind, id: b.id })
     return { ok: true }
   })
   const csvCell = (value) => {
@@ -434,7 +555,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         return [{ ...r, data: b.includeGps ? { ...report, gps } : report }]
       })
     }
-    audit(s, 'export.' + b.kind, b.id ?? null)
+    audit(s, 'export.' + b.kind, b.id ?? null, { expiryOnly: b.expiryOnly, includeGps: b.includeGps, record: b.id ?? null, rows: data.length })
     return { filename: 'guardium-' + b.kind + '.csv', csv: toCsv(data), records: b.id ? data : undefined }
   })
   staffRoute('POST', '/api/staff/import/employees', ({ body }, s) => {
@@ -453,7 +574,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         if (state.records.some((r) => r.kind === 'employee' && (r.data.name.toLowerCase() === e.name.toLowerCase() || (e.phone !== '' && digits(r.data.phone) === digits(e.phone))))) throw new Fault('Resolve possible employee duplicate on row ' + e.row, 409)
         add('employee', { name: e.name, phone: e.phone, number: '', group: e.section, ended: null }); n++
       }
-      audit(s, 'import.employees')
+      audit(s, 'import.employees', null, { rows: n })
       return n
     })
     return { count }
@@ -526,7 +647,7 @@ location.replace('/');</script>`
           if (path.startsWith('/api/staff/') && !/^Bearer \S+/i.test(req.headers.authorization || '')) throw new Fault('Sign in first', 401)
           throw new Fault('Endpoint not found', 404)
         }
-        const ctx = { params: h.re.exec(path).slice(1), body: undefined, staff: undefined, host: req.headers.host ? 'http://' + req.headers.host : origin }
+        const ctx = { params: h.re.exec(path).slice(1), query: Object.fromEntries(url.searchParams), body: undefined, staff: undefined, host: req.headers.host ? 'http://' + req.headers.host : origin }
         if (path.startsWith('/api/staff/')) {
           const m = /^Bearer (\S+)$/i.exec(req.headers.authorization || '')
           if (!m) throw new Fault('Sign in first', 401)

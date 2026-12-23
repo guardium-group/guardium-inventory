@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { sendPush,subscriptionSchema,type BrowserSubscription,type Vapid } from './push'
 import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAllowed, temporaryCredentials} from './onboarding'
 import { toCsv } from './report-format'
+import { describeAccess,describeChange,recordLabel,type Access } from './lib/activity'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
@@ -40,8 +41,8 @@ async function add(db:Db|Tx,kind:string,data:unknown){
  const [r]=await db.execute<{id:string}>(sql`insert into inventory.records(kind,data) values(${kind},${j(data)}::jsonb) returning id`)
  return r.id
 }
-async function audit(db:Db|Tx,s:Staff,action:string,id:string|null=null){
- await db.execute(sql`insert into inventory.audit(actor,action,record) values(${s.id},${action},${id})`)
+async function audit(db:Db|Tx,s:Staff|null,action:string,id:string|null=null,details?:unknown){
+ await db.execute(sql`insert into inventory.audit(actor,action,record,details) values(${s?.id??null},${action},${id},${details===undefined?null:j(details)}::jsonb)`)
 }
 async function claim(tx:Tx,id:string,s:Staff,action:string){
  const r=await tx.execute(sql`insert into inventory.commands(id,actor,action) values(${id},${s.id},${action}) on conflict do nothing returning id`)
@@ -79,7 +80,9 @@ app.post('/api/public/requests',async c=>{
  const id=await c.var.db.transaction(async tx=>{
   if(new Set(b.lines.map(l=>l.item)).size!==b.lines.length)throw new Fault('Combine duplicate item lines')
   for(const l of b.lines){const r=await row(tx,l.item,'item');if(!r.data.requestable||r.data.category!=='uniform')throw new Fault('Item is unavailable for requests')}
-  return add(tx,'request',{...data,status:'pending',issued:{}})
+  const record={...data,status:'pending',issued:{}},created=await add(tx,'request',record)
+  await audit(tx,null,'request.submitted',created,{created:true,changes:describeChange('request',null,record)})
+  return created
  })
  await notify(c.var.db,c.env,['approve']).catch(()=>undefined)
  return c.json({id},201)
@@ -130,7 +133,7 @@ app.get('/api/staff/me',c=>c.json(c.var.staff))
 app.get('/api/staff/accounts',async c=>{if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403);return c.json(await c.var.db.execute(sql`select * from inventory.staff order by email`))})
 app.post('/api/staff/accounts',async c=>{
  if(!c.var.staff.superadmin)throw new Fault('Superadmin access is required',403)
- const b=z.object({id:uuid.optional(),email:z.email(),active:z.boolean(),permissions:z.array(z.enum(permissionNames)),sites:z.array(uuid)}).parse(await c.req.json())
+ const b=z.object({id:uuid.optional(),email:z.email(),active:z.boolean(),permissions:z.array(z.enum(permissionNames)),sites:z.array(uuid),name:z.string().trim().max(80).optional()}).parse(await c.req.json())
  if(b.id===c.var.staff.id||(!c.var.staff.superadmin&&b.permissions.includes('admin')))throw new Fault('Account change is restricted',403)
  let id=b.id
  const initial=b.id?null:temporaryCredentials()
@@ -141,8 +144,10 @@ app.post('/api/staff/accounts',async c=>{
   id=created.data.user.id
  }
  await c.var.db.transaction(async tx=>{
-  await tx.execute(sql`insert into inventory.staff(id,email,active,permissions,sites) values(${id},${b.email},${b.active},array(select jsonb_array_elements_text(${j(b.permissions)}::jsonb)),array(select jsonb_array_elements_text(${j(b.sites)}::jsonb)::uuid)) on conflict(id) do update set active=excluded.active,permissions=excluded.permissions,sites=excluded.sites where not inventory.staff.superadmin`)
-  await audit(tx,c.var.staff,'staff.access',id)
+  const [previous]=await tx.execute<Access>(sql`select active,permissions,sites,name from inventory.staff where id=${id} for update`)
+  const named=b.name!==undefined
+  const [next]=await tx.execute<Access>(sql`insert into inventory.staff(id,email,active,permissions,sites,name) values(${id},${b.email},${b.active},array(select jsonb_array_elements_text(${j(b.permissions)}::jsonb)),array(select jsonb_array_elements_text(${j(b.sites)}::jsonb)::uuid),${b.name||null}) on conflict(id) do update set active=excluded.active,permissions=excluded.permissions,sites=excluded.sites,name=case when ${named} then excluded.name else inventory.staff.name end where not inventory.staff.superadmin returning active,permissions,sites,name`)
+  if(next)await audit(tx,c.var.staff,'staff.access',id,{created:!previous,changes:describeAccess(previous??null,next)})
  })
  return c.json(initial?{id,temporaryPassword:initial.password,expiresAt:initial.metadata.guardium_temporary_password_until}:{id})
 })
@@ -187,7 +192,7 @@ app.post('/api/staff/records/:kind',async c=>{
   if(kind==='terms'){await tx.execute(sql`select pg_advisory_xact_lock(511)`);await tx.execute(sql`update inventory.records set closed_at=now() where kind='terms' and closed_at is null`)}
   if(kind==='order'){const order=schemas.order.parse(data);await row(tx,order.supplier,'supplier');for(const l of order.lines)await row(tx,l.item,'item')}
   if(kind==='asset'){const asset=schemas.asset.parse(data);if(!(await row(tx,asset.item,'item',true)).data.serialized)throw new Fault('Select a SKU configured for individual asset tracking')}
-  if(!b.id)return add(tx,kind,data)
+  if(!b.id){const created=await add(tx,kind,data);await audit(tx,c.var.staff,kind+'.save',created,{created:true,changes:describeChange(kind,null,data)});return created}
   if(['terms','asset','order'].includes(kind))throw new Fault('This record cannot be edited directly')
   const current=await row(tx,b.id,kind,true)
   if(kind==='item'&&Boolean(current.data.serialized)!==schemas.item.parse(data).serialized){
@@ -195,9 +200,9 @@ app.post('/api/staff/records/:kind',async c=>{
    if(used.length)throw new Fault('Create a separate SKU to change tracking after stock or asset records exist',409)
   }
   await tx.execute(sql`update inventory.records set data=${j(data)}::jsonb,updated_at=now() where id=${b.id}`)
+  await audit(tx,c.var.staff,kind+'.save',b.id,{created:false,changes:describeChange(kind,current.data,data)})
   return b.id
  })
- await audit(c.var.db,c.var.staff,kind+'.save',id)
  return c.json({id})
 })
 app.post('/api/staff/requests/:id',async c=>{
@@ -224,7 +229,48 @@ async function updateBalance(tx:Tx,item:string,at:string,a:number,i:number){
 }
 const movement=z.object({id:uuid,item:uuid,location:uuid,destination:uuid.optional(),employee:uuid.optional(),request:uuid.optional(),order:uuid.optional(),asset:uuid.optional(),kind:z.enum(movementKinds),quantity:qty,reason:short,condition:blank.optional(),signature:short.optional(),terms:uuid.optional(),accepted:z.boolean().optional()})
 app.get('/api/staff/stock',async c=>{need(c.var.staff,'inventory','issue','purchasing','sites');return c.json(await c.var.db.execute(sql`select * from inventory.stock`))})
-app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select * from inventory.movements order by created_at desc limit 500`))})
+app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select m.*, s.name actor_name from inventory.movements m left join inventory.staff s on s.id=m.actor order by m.created_at desc limit 500`))})
+const activityTypes={records:['%.save','item.barcode_add'],stock:['stock.%','count.post'],requests:['request.%'],orders:['order.%'],access:['staff.%'],exports:['export.%','import.%'],retention:['retention.%'],labels:['labels.%'],notifications:['notifications.%'],checks:['site.check']}
+const activityQuery=z.object({person:z.union([uuid,z.enum(['public','system'])]).optional(),type:z.enum(Object.keys(activityTypes) as [keyof typeof activityTypes,...(keyof typeof activityTypes)[]]).optional(),record:uuid.optional(),q:z.string().max(100).optional(),from:z.iso.datetime({offset:true}).optional(),to:z.iso.datetime({offset:true}).optional(),before:z.string().regex(/^\d{1,18}$/).optional(),limit:z.coerce.number().int().min(1).max(200).default(50)})
+const uuidText='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+// The record an entry labels: a stock entry's item, else the record itself, else (old entries, holds) a movement's item. Only ever matches against labels, never employee or request data.
+function activityFilter(p:z.infer<typeof activityQuery>,admin:boolean){
+ const w=[sql`true`],pat=(x:string)=>x.includes('%')?sql`a.action like ${x}`:sql`a.action=${x}`
+ if(p.person==='public')w.push(sql`a.actor is null and a.action='request.submitted'`)
+ else if(p.person==='system')w.push(sql`a.actor is null and a.action='retention.run'`)
+ else if(p.person)w.push(sql`a.actor=${p.person}`)
+ if(p.type)w.push(sql`(${sql.join(activityTypes[p.type].map(pat),sql` or `)})`)
+ if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
+ if(p.q){const x=p.q.toLowerCase(),has=(e:ReturnType<typeof sql>)=>sql`strpos(lower(${e}),${x})>0`
+  const hit=[has(sql`s.name`),has(sql`case t.kind when 'item' then concat_ws(' ',t.data->>'name',t.data->>'sku',t.data->>'size') when 'location' then concat_ws(' ',t.data->>'name',t.data->>'code') when 'asset' then t.data->>'tag' when 'request' then 'R-'||upper(right(replace(t.id::text,'-',''),4)) when 'order' then 'PO-'||upper(right(replace(t.id::text,'-',''),4)) end`)]
+  if(admin)hit.push(has(sql`s.email`))
+  w.push(sql`(${sql.join(hit,sql` or `)})`)}
+ if(p.from)w.push(sql`a.created_at>=${p.from}::timestamptz`)
+ if(p.to)w.push(sql`a.created_at<${p.to}::timestamptz`)
+ if(p.before)w.push(sql`a.id<${p.before}::bigint`)
+ return sql.join(w,sql` and `)
+}
+app.get('/api/staff/activity',async c=>{
+ const s=c.var.staff,db=c.var.db,p=activityQuery.parse(c.req.query()),admin=can(s,'admin')
+ if(!admin){
+  const [r]=p.record&&can(s,'inventory')?await db.execute<{kind:string}>(sql`select kind from inventory.records where id=${p.record}`):[]
+  if(!r||!['item','location','asset'].includes(r.kind))throw new Fault('Permission required',403)
+ }
+ type A={id:string;created_at:string;removable_from:string;actor:string|null;actor_name:string|null;actor_email:string|null;action:string;record:string|null;details:any;hold:boolean;mitem:string|null;tid:string|null;tkind:string|null;tdata:Record<string,unknown>|null;tsid:string|null;tsname:string|null;tsemail:string|null}
+ const rows=await db.execute<A>(sql`select a.id::text id,a.created_at,a.created_at+interval '1 year' removable_from,a.actor,s.name actor_name,s.email actor_email,a.action,a.record,a.details,a.hold,m.item mitem,t.id tid,t.kind tkind,t.data tdata,ts.id tsid,ts.name tsname,ts.email tsemail
+  from inventory.audit a left join inventory.staff s on s.id=a.actor left join inventory.movements m on m.id=a.record left join inventory.staff ts on a.action like 'staff.%' and ts.id=a.record
+  left join inventory.records t on t.id=case when a.action like 'stock.%' then coalesce(case when a.details->>'item'~*${uuidText} then (a.details->>'item')::uuid end,m.item) when m.id is not null then m.item else a.record end
+  where ${activityFilter(p,admin)} order by a.id desc limit ${p.limit}`)
+ const entries=rows.map(r=>{
+  const stock=r.action.startsWith('stock.'),item=stock?(typeof r.details?.item==='string'&&new RegExp(uuidText,'i').test(r.details.item)?r.details.item:r.mitem):null
+  // A staff.* entry's record is a staff account: its name, else (admins only) its email. Only admins can reach these entries.
+  const staffed=r.action.startsWith('staff.')&&r.record
+  const record=r.tid?{id:r.tid,kind:r.tkind,label:recordLabel(r.tkind,r.tid,r.tdata)}:staffed?(r.tsid?{id:r.tsid,kind:'staff',label:r.tsname||(admin&&r.tsemail)||'Staff account'}:{id:r.record as string,kind:null,label:'Removed account'}):item||r.record?{id:(item??r.record) as string,kind:null,label:recordLabel(null,'',null)}:null
+  const actor=r.actor?{id:r.actor,name:r.actor_name,...(admin&&{email:r.actor_email})}:{kind:r.action==='request.submitted'?'public':'system'}
+  return {id:r.id,at:new Date(r.created_at).toISOString(),actor,action:r.action,record,details:r.details,hold:r.hold,removableFrom:new Date(r.removable_from).toISOString()}
+ })
+ return c.json({entries,next:entries.length===p.limit?entries[entries.length-1].id:null})
+})
 // What each employee currently holds, over the full history: issued minus returned, lost and damaged.
 app.get('/api/staff/holdings',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select employee,item,sum(case when kind='issue' then quantity else -quantity end)::int quantity,min(created_at) filter (where kind='issue') since from inventory.movements where employee is not null and kind in ('issue','return','lost','damaged') group by employee,item having sum(case when kind='issue' then quantity else -quantity end)>0 order by employee,item`))})
 app.post('/api/staff/movements',async c=>{
@@ -279,7 +325,7 @@ app.post('/api/staff/movements',async c=>{
    for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
   }else await updateBalance(tx,b.item,b.location,a,i)
   await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
-  await audit(tx,s,'stock.'+b.kind,b.id)
+  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
  })
  return c.json({ok:true})
 })
@@ -327,13 +373,19 @@ app.get('/api/staff/push/key',c=>c.json({publicKey:pushSettings(c.env)?.publicKe
 app.post('/api/staff/push/subscribe',async c=>{
  if(!pushSettings(c.env))throw new Fault('Browser notifications are not configured',503)
  const sub=subscriptionSchema.parse(await c.req.json()),s=c.var.staff
- await c.var.db.execute(sql`insert into inventory.push_subscriptions(endpoint,staff_id,subscription) values(${sub.endpoint},${s.id},${j(sub)}::jsonb)
- on conflict(endpoint) do update set staff_id=excluded.staff_id,subscription=excluded.subscription`)
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`insert into inventory.push_subscriptions(endpoint,staff_id,subscription) values(${sub.endpoint},${s.id},${j(sub)}::jsonb)
+  on conflict(endpoint) do update set staff_id=excluded.staff_id,subscription=excluded.subscription`)
+  await audit(tx,s,'notifications.on')
+ })
  return c.json({ok:true})
 })
 app.post('/api/staff/push/unsubscribe',async c=>{
  const b=z.object({endpoint:z.url()}).parse(await c.req.json())
- await c.var.db.execute(sql`delete from inventory.push_subscriptions where endpoint=${b.endpoint} and staff_id=${c.var.staff.id}`)
+ await c.var.db.transaction(async tx=>{
+  const removed=await tx.execute(sql`delete from inventory.push_subscriptions where endpoint=${b.endpoint} and staff_id=${c.var.staff.id} returning endpoint`)
+  if(removed.length)await audit(tx,c.var.staff,'notifications.off')
+ })
  return c.json({ok:true})
 })
 
@@ -364,7 +416,7 @@ app.post('/api/staff/retention/hold',async c=>{
   if(b.kind==='movement')await tx.execute(sql`update inventory.movements set hold=${b.hold} where id=${uuid.parse(b.id)}`)
   else if(b.kind==='audit')await tx.execute(sql`update inventory.audit set hold=${b.hold} where id::text=${b.id}`)
   else await tx.execute(sql`update inventory.records set hold=${b.hold} where id=${uuid.parse(b.id)} and kind=${b.kind==='gps'?'check':b.kind}`)
-  await audit(tx,s,b.hold?'retention.hold':'retention.release',b.kind==='audit'?null:b.id)
+  await audit(tx,s,b.hold?'retention.hold':'retention.release',b.kind==='audit'?null:b.id,{kind:b.kind,id:b.id})
  })
  return c.json({ok:true})
 })
@@ -385,7 +437,7 @@ app.post('/api/staff/export',async c=>{
   if(b.kind==='gps')return gps?[{...r,kind:'gps',data:{site:report.site,checked:report.checked,gps}}]:[]
   return [{...r,data:b.includeGps?{...report,gps}:report}]
  })
- await audit(c.var.db,s,'export.'+b.kind,b.id??null)
+ await audit(c.var.db,s,'export.'+b.kind,b.id??null,{expiryOnly:b.expiryOnly,includeGps:b.includeGps,record:b.id??null,rows:data.length})
  return c.json({filename:'guardium-'+b.kind+'.csv',csv:toCsv(data),records:b.id?data:undefined})
 })
 app.post('/api/staff/import/employees',async c=>{
@@ -403,7 +455,7 @@ app.post('/api/staff/import/employees',async c=>{
    await tx.execute(sql`update inventory.import_rows set employee=${id} where batch=${b.batch} and row_number=${e.row}`)
    count++
   }
-  await audit(tx,s,'import.employees')
+  await audit(tx,s,'import.employees',null,{rows:count})
   return count
  })
  return c.json({count})
@@ -415,12 +467,13 @@ async function expire(env:Env){
  const client=postgres(databaseUrl,{prepare:false,max:1,fetch_types:false})
  try{
   await drizzle(client).transaction(async tx=>{
-   await tx.execute(sql`update inventory.records r set data=data-'gps',gps_purged_at=now() from inventory.expiry e where e.kind='gps' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind in ('check','request') and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.movements r using inventory.expiry e where e.kind='movement' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.audit r using inventory.expiry e where e.kind='audit' and e.expires<=now() and not e.hold and r.id::text=e.id`)
-   await tx.execute(sql`delete from inventory.movements m using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and m.employee::text=e.id and not exists(select from inventory.movements held where held.employee=m.employee and held.hold)`)
-   await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and r.id::text=e.id and not exists(select from inventory.movements m where m.employee=r.id)`)
+   const gpsPurged=await tx.execute(sql`update inventory.records r set data=data-'gps',gps_purged_at=now() from inventory.expiry e where e.kind='gps' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const records=await tx.execute<{kind:string}>(sql`delete from inventory.records r using inventory.expiry e where e.kind in ('check','request') and e.expires<=now() and not e.hold and r.id::text=e.id returning r.kind`)
+   const movements=await tx.execute(sql`delete from inventory.movements r using inventory.expiry e where e.kind='movement' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const audits=await tx.execute(sql`delete from inventory.audit r using inventory.expiry e where e.kind='audit' and e.expires<=now() and not e.hold and r.id::text=e.id returning r.id`)
+   const employeeMovements=await tx.execute(sql`delete from inventory.movements m using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and m.employee::text=e.id and not exists(select from inventory.movements held where held.employee=m.employee and held.hold) returning m.id`)
+   const employees=await tx.execute(sql`delete from inventory.records r using inventory.expiry e where e.kind='employee' and e.expires<=now() and not e.hold and r.id::text=e.id and not exists(select from inventory.movements m where m.employee=r.id) returning r.id`)
+   await audit(tx,null,'retention.run',null,{requests:records.filter(r=>r.kind==='request').length,checks:records.filter(r=>r.kind==='check').length,movements:movements.length+employeeMovements.length,employees:employees.length,audit:audits.length,gpsPurged:gpsPurged.length})
   })
  }finally{await client.end({timeout:1})}
 }
@@ -441,4 +494,5 @@ app.onError((e,c)=>{
  return c.json({error:'Operation could not be completed'},500)
 })
 app.notFound(c=>c.json({error:'Endpoint not found'},404))
+export {app}
 export default {fetch:app.fetch,scheduled:(_event:unknown,env:Env,context:{waitUntil(promise:Promise<unknown>):void})=>context.waitUntil(expire(env))}

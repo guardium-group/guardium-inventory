@@ -59,10 +59,10 @@ empList.forEach((e, i) => { ids.emp[e[0]] = uid(0x600 + i) })
 ids.request.jordan = ids.jordanRequest
 
 export const roles = {
-  manager: { id: ids.manager, superadmin: true, permissions: ['inventory', 'people', 'approve', 'issue', 'sites', 'check', 'purchasing', 'import', 'export', 'gps', 'retention', 'admin'], sites: [] },
-  issuer: { id: ids.issuer, superadmin: false, permissions: ['inventory', 'issue'], sites: [] },
-  approver: { id: ids.approver, superadmin: false, permissions: ['approve'], sites: [] },
-  supervisor: { id: ids.supervisor, superadmin: false, permissions: ['check'], sites: [ids.northGate] },
+  manager: { id: ids.manager, name: 'K. Osei', superadmin: true, permissions: ['inventory', 'people', 'approve', 'issue', 'sites', 'check', 'purchasing', 'import', 'export', 'gps', 'retention', 'admin'], sites: [] },
+  issuer: { id: ids.issuer, name: 'P. Shah', superadmin: false, permissions: ['inventory', 'issue'], sites: [] },
+  approver: { id: ids.approver, name: 'M. Chen', superadmin: false, permissions: ['approve'], sites: [] },
+  supervisor: { id: ids.supervisor, name: 'D. Reyes', superadmin: false, permissions: ['check'], sites: [ids.northGate] },
 }
 export const staffFor = (role) => {
   const r = roles[role]
