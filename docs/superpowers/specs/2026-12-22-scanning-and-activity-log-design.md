@@ -182,21 +182,58 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 
 ## 4. Release 1: Scan and labels
 
+### 4.0 Carried over from the Release 0 review
+
+Each of these comes with a test.
+
+- **Reordering isn't a change.** Reordering a plain list, such as barcodes, logs no change.
+- **Asset History.**
+  - It shows the asset's movements, found by `details.asset` on the movement, without regard to case.
+  - Stock log entries store `asset` in lower case. The Activity record filter also matches `details->>'asset'`.
+- **"Open record" opens every kind of record.**
+
+  | Record | Opens |
+  |---|---|
+  | Item | its Catalogue panel |
+  | Location or asset | its Scan result card |
+  | Request | its Requests panel |
+  | Order | Purchasing, which has no single-order view |
+  | Employee | their People panel |
+
+  The button shows only when the viewer can open that screen.
+
 ### 4.1 Codes
 
 - **Item barcodes.** `item.data.barcodes: string[]`, at most 10, stored normalised.
-- **Location codes.** `location.data.code: string`, stored normalised, 1–20 characters of `A–Z 0–9 -`. Required for new locations. On existing locations it is optional until a label is printed, and printing asks for one first. The zod schemas in `src/worker.ts` must declare both fields: today undeclared fields are silently stripped.
+- **Location codes.** `location.data.code: string`, stored normalised, 1–20 characters of `A–Z 0–9 -`.
+  - Required for new locations.
+  - On existing locations it is optional until a label is printed, and printing asks for one first.
+  - The zod schemas in `src/worker.ts` must declare both fields: today undeclared fields are silently stripped.
+- **Saving them.**
+  - `barcodes` is stored only when the list isn't empty, and `code` only when it isn't empty.
+  - On an edit, **a save that leaves out `barcodes` or `code` keeps the stored value.** Copies of the app that were already open before a deploy send records without these fields, and they must not wipe them. An empty list or an empty code clears the value.
 - **`normaliseCode(raw, format?)`** in `src/lib/scan/codes.ts`:
   1. Trim, and drop control characters.
-  2. For retail formats from the decoder (`ean_13`, `ean_8`, `upc_a`, `upc_e`): validate the check digit, and refuse the code if it is wrong. Expand UPC-E to UPC-A. Turn UPC-A into GTIN-13 with a leading 0. EAN-8 stays as 8 digits. A typed or QR value (no retail format) of 12 or 13 digits with a valid check digit gets the same GTIN-13 treatment. With an invalid check digit it is kept as typed, not refused, because it may be an internal code.
+  2. For retail formats from the decoder (`ean_13`, `ean_8`, `upc_a`, `upc_e`):
+     - validate the check digit, and refuse the code if it is wrong;
+     - expand UPC-E (8 digits, number system 0 or 1) to UPC-A;
+     - turn UPC-A into GTIN-13 with a leading 0;
+     - leave EAN-8 as 8 digits.
+
+     Any other value has no retail format: `code_128`, `code_39` and `qr_code` reads, typed values and stored values. If it is 12 or 13 digits with a valid check digit, it gets the same GTIN-13 treatment. With an invalid check digit it is kept as typed, not refused, because it may be an internal code.
   3. Everything else is uppercased.
   
-  Stored SKUs, location codes, asset tags and barcodes are compared in normalised form.
+  Stored SKUs, location codes, asset tags and barcodes are compared in normalised form. The file imports nothing from the browser or npm, because the worker uses it too.
 - **Uniqueness.**
   - A normalised value may belong to only one thing across SKUs, location codes, asset tags and all item barcodes.
-  - It is checked only for values that are **new or changed** by a save (compared with the record's current values), and in the add-barcode endpoint, under `pg_advisory_xact_lock(533)`. That is a new fixed key; existing keys are 511, 522 and `hashtextextended(id, 573)`. Unchanged values are never re-checked, so a clash already in existing data can't block an unrelated edit such as a threshold change.
-  - The refusal is a 409 that names the owner: `{kind, id, label}`.
-  - Enforcing it in the API needs no migration. Two saves at the same instant are checked by hand on the real database.
+  - **When it's checked.** Only for values that are **new or changed** by a save (compared with the record's current values), and in the add-barcode endpoint.
+    - Unchanged values are never re-checked, so a clash already in existing data can't block an unrelated edit such as a threshold change.
+  - **How it's checked.**
+    - The check runs under `pg_advisory_xact_lock(533)`. That is a new fixed key; existing keys are 511, 522 and `hashtextextended(id, 573)`.
+    - Lock 533 is the transaction's first statement, before any row lock.
+    - The worker compares against every item, location and asset record using the shared `normaliseCode`, not in SQL.
+  - **The refusal.** A 409 with the body `{error, owner:{kind, id, label}}`. The app's `ApiError` carries `owner`.
+  - **No migration.** Enforcing it in the API needs none. Two saves at the same instant are checked by hand on the real database.
 - **`resolveCode(code, rows)`** in `src/lib/inventory.ts` extends `lookupCode`. It tries, in order:
   1. SKU, giving an item;
   2. location code, giving a location;
@@ -237,10 +274,23 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
   - **Asset:** status and holder or location.
   - **Unknown code:** the app refreshes its data once, then re-resolves the code before saying "Not recognised".
     - **Link to an item (1.6, 1.7)** is for inventory staff. It searches by name, SKU or size, confirms, and then calls the add-barcode endpoint.
-    - **Others (1.8)** see "Ask an inventory manager to link it" and can search.
+    - **Others (1.8)** see "Ask an inventory manager to link it" and can search. Staff without the inventory permission never load assets, so their wording says "no item or location".
+    - **Offline:** it can't refresh, so it says "Couldn't check this code" instead of "Not recognised", and offers no Link.
+- **Offline.** Scan follows the rule every stock page already follows.
+  - It works whenever data has loaded, including after the signal drops with the app left open.
+  - Opened with no signal and no data, it shows the usual offline notice.
 - **Camera blocked (1.9):** typing still works, along with Take a photo and short per-platform instructions. Verify those instructions on real devices.
 - **Item form (1.10):** a Manufacturer barcodes list with Add and Scan. The location form gains Location code.
-- **Print labels (1.11):** which labels (one, all bins, or the items shown), a start position from 1 to 10, then Download PDF, with a "Print at 100% (Actual size)" hint.
+- **Print labels (1.11):**
+  - **Which labels:**
+    - one label;
+    - from Catalogue → Locations, "All locations" or "Choose…" (a checklist). The storyboard calls this "All bins", but rooms and shelves get labels too;
+    - from the stock list, the items shown.
+  - **Start position:** from 1 to 10.
+  - **Download PDF,** with a "Print at 100% (Actual size)" hint.
+  - **Locations without a code:**
+    - A single location without a code asks for one first, from inventory staff. Others are told to ask an inventory manager.
+    - In a bulk print, those locations are left out, with a note.
 - **Desktop (D1, D2):** the same page in the normal layout, with the result in the right-hand panel at 500 px.
 
 ### 4.4 `POST /api/staff/items/:id/barcodes`
@@ -287,19 +337,28 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 - **Bar width:** 0.5 mm per module. It narrows to fit, down to `MIN_MODULE_MM`, which defaults to 0.33 and is confirmed by the device-check test print.
 - **Too long for bars:** if a value won't fit even at the minimum, the label prints the QR code and the text only, and the app warns when such a value is saved.
 - **Clear space:**
-  - QR: at least 4 modules plus 1.5 mm from any edge, the rule or the text.
+  - QR: at least 4 modules from the rule and the text, and at least 4 modules plus 1.5 mm from every label edge. The extra 1.5 mm allows for the sheet shifting in the printer, which moves the label edges but not the rule or the text.
   - Bars: at least 10 modules plus 1.5 mm on each side.
+- **Big line wrapping:** words wrap, and a word longer than the line breaks between characters. If a 2-line small line and a 2-line big line together overflow the column, the small line drops to one line with "…".
 - **Content by kind:**
 
 | Label | Small line | Big line | Value |
 |---|---|---|---|
-| Item | item name (or "Site item" / "Uniform" when the big line is the name) | size, or the name if the item has no size | SKU |
+| Item | item name (or "Uniform", "Site item", "Office item" or "IT item" when the big line is the name) | size, or the name if the item has no size | SKU |
 | Location | location name, as entered (naming a bin "Inventory room · Shelf A · Bin 3" gives the storyboard's look; there is no location hierarchy) | code | code |
 | Asset | item name · Serial | tag | tag |
 
 - **Fonts:** the approved typefaces are kept. jsPDF can embed only TTF, and the app's Archivo and IBM Plex Mono ship as woff2, so static TTFs are added: Archivo Bold (small line), Archivo ExtraBold (big line) and IBM Plex Mono Medium (value), from the fonts' official repositories, with their OFL licence files. They are imported with Vite `?url`, so they land in `/assets/` and the service worker keeps them after first use, and they load only when a PDF is made. If they can't load (a first print with no signal), the PDF falls back to Helvetica Bold and Courier, and the fit rule measures whichever font is in use.
 - **Old labels:** they hold the record UUID (lowercase) and keep scanning through `resolveCode`'s case-insensitive id match.
-- **Logging:** Download PDF calls `POST /api/staff/labels/printed`. When offline it still prints. The record is queued in IndexedDB (`local('label-prints:'+staffId)`) and sent when the connection returns. Sign-out keeps an unsent queue, as it already does for unsent site checks (`src/main.tsx`). It is sent the next time that person signs in on that device, and it is lost only if the browser's storage is cleared.
+- **Fonts confirmed:** the official repositories publish static `Archivo-Bold.ttf`, `Archivo-ExtraBold.ttf` (Omnibus-Type/Archivo) and `IBMPlexMono-Medium.ttf` (IBM/plex).
+- **Logging:** Download PDF calls `POST /api/staff/labels/printed`.
+  - **Request.** The body is `{id, printed, labels:[{kind, id, value}]}`, with 1–500 labels.
+    - It is allowed for staff who can see stock.
+    - It logs `labels.printed` with the count and the labels.
+    - The entry's record is the labelled record when there is one label, and none otherwise.
+    - The `id` passes through the existing replay guard (`claim`), so a resend is logged once.
+  - **Offline.** It still prints. The record is queued in IndexedDB (`local('label-prints:'+staffId)`) and sent when the connection returns.
+  - **Sign-out** keeps an unsent queue, as it already does for unsent site checks (`src/main.tsx`). The queue is sent the next time that person signs in on that device, and it is lost only if the browser's storage is cleared.
 
 ### 4.6 Release 1 test points
 
@@ -313,7 +372,7 @@ A pure function in `src/lib/activity.ts`, shared by the worker and the tests. It
 | 5 | Avery layout | all 10 slots against Avery's published measurements; start at 4 fills 4–10, then a new page; a location without a code is refused | unit |
 | 6 | add-barcode endpoint | doesn't touch other fields; 409 names the owner; adding twice is harmless; 403 without inventory; logs `item.barcode_add` | API, PGlite |
 | 7 | records save | location codes and barcodes are kept; uniqueness across all code types; an edit that leaves an already-clashing value unchanged still saves | API, PGlite |
-| 8 | scanner journeys | Chrome's fake camera plays a generated video of real labels (`--use-file-for-fake-video-capture`). Covers look up, link an unknown code, the no-permission fallback, the pre-filled movement, blocked camera then type a code, and no torch button. Falls back to a scripted reader only if the videos prove flaky in CI, and the owner is told. | browser |
+| 8 | scanner journeys | Chrome's fake camera plays a generated video of real labels (`--use-file-for-fake-video-capture`). Covers look up, link an unknown code, the no-permission fallback, the pre-filled movement, blocked camera then type a code, and no torch button. Chrome on Linux and Windows has no built-in BarcodeDetector, so this exercises the zxing engine (the iPhone path). Android's built-in reader is checked in the device check. Falls back to a scripted reader only if the videos prove flaky in CI, and the owner is told. | browser |
 | 9 | decoder under the real headers | the built app on the demo server (production `_headers`): the engine starts with no CSP errors and works offline after first use. The demo server's file types gain `.wasm` (`application/wasm`) and `.ttf` (`font/ttf`). This tests the demo server, not Cloudflare, so the rollout checks the live `.wasm` response. | browser |
 | 10 | screen sizes | 320–1920 px, 44 px tap targets, no sideways scroll | existing device test |
 
@@ -391,7 +450,7 @@ Each release gets its own short design and sign-off. All of them reuse the scann
    4. Add staff names in Settings → Accounts. Superadmin accounts (including your own) cannot be changed there, by design, so set their names in the same SQL session as the migration: `update inventory.staff set name = 'Your Name' where email = 'you@…';`. Until a superadmin has a name, the Activity page shows their email and History shows "by a staff member".
    5. Check one item edit in Activity.
 2. **Release 1.**
-   1. PR, merge, deploy. The CSP change ships with it.
+   1. PR, merge, deploy. The CSP change ships with it. **Deploy only after Release 0 is live**, with its migration applied first. Release 1 itself needs no migration, but it is built on Release 0's code.
    2. Give every location a code.
    3. Print the bin labels on Avery 5163 at 100%.
    4. Run the device check, recorded in `docs/production-readiness.md`:
@@ -441,4 +500,4 @@ Each release gets its own short design and sign-off. All of them reuse the scann
 - **SUPVAN LP5120M:** confirm that its barcode menu offers Code 128 (or QR). EAN and UPC can't hold `A-03`.
 - **Automatic retention is off.** Activity says "Can be removed from" rather than "deleted on".
 - **iPhone behaviour:** torch control and live video in the home-screen app are confirmed only by the device check.
-- **Label fonts:** at plan time, confirm that static TTF instances (not only variable fonts) exist in the official Archivo and IBM Plex repositories.
+- **Label fonts:** closed on 22 Dec 2026. Static TTF instances exist in both official repositories (§4.5).
