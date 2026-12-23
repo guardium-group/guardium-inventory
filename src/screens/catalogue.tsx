@@ -12,7 +12,8 @@ import {Sheet,SheetSection} from '../components/ui/sheet'
 import {Alert,EmptyState,FilterSelect,KeyValue,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
 import {Editor,EditorForm} from '../workspace'
 import {labelText,printLabel} from '../lib/labels'
-import {availableNow,itemBalances,isLowStock,lookupCode,stockStatus} from '../lib/inventory'
+import {normaliseCode} from '../lib/scan/codes'
+import {availableNow,itemBalances,isLowStock,resolveCode,stockStatus} from '../lib/inventory'
 
 type StockFilter='all'|'low'|'out'|'inspection'
 type Tab='stock'|'location'|'manufacturer'|'reason'|'asset'
@@ -43,7 +44,7 @@ export function Catalogue({params}:{params:URLSearchParams}){
   const now=availableNow(item.id,stock,rows),balances=itemBalances(item.id,stock,rows).filter(b=>b.kind==='location')
   return {item,...now,balances,status:stockStatus(item,now.available),low:isLowStock(item,now.available)}
  }).sort((a,b)=>a.item.data.name.localeCompare(b.item.data.name)||sortSizes(a.item.data.size||'',b.item.data.size||'')),[rows,stock])
- const match=useMemo(()=>lookupCode(q,rows),[q,rows])
+ const match=useMemo(()=>{const r=resolveCode(normaliseCode(q)??'',rows);return r.kind==='unknown'?null:r},[q,rows])
  const base=items.filter(x=>{
   if(category&&x.item.data.category!==category)return false
   if(size&&x.item.data.size!==size)return false
