@@ -12,6 +12,7 @@ import {Overview} from './screens/overview'
 import {Catalogue} from './screens/catalogue'
 import {Requests} from './screens/requests'
 import {People} from './screens/people'
+import {Scan} from './screens/scan'
 import {Settings} from './screens/settings'
 import {Activity} from './screens/activity'
 import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/kit'
@@ -45,6 +46,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
  return <Shell active={section.id} title={section.label} counts={{requests:pending}} onSignOut={onSignOut}>
   {section.id==='overview'&&<Overview/>}
   {section.id==='catalogue'&&<Catalogue params={route.params}/>}
+  {section.id==='scan'&&<Scan params={route.params}/>}
   {section.id==='requests'&&<Requests params={route.params}/>}
   {section.id==='people'&&<People params={route.params}/>}
   {section.id==='movements'&&<Movements/>}

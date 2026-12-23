@@ -7,13 +7,14 @@ export const canSeeStock=(staff:Staff)=>can(staff,'inventory','issue','purchasin
 /** Same rule the server applies to GET /api/staff/movements. */
 export const canSeeMovements=(staff:Staff)=>can(staff,'inventory','issue')
 
-export type Section={id:string;label:string;icon:IconName;group:'Work'|'Stock'|'Field'|'Admin';visible:(s:Staff)=>boolean}
+export type Section={id:string;label:string;icon:IconName;group:'Work'|'Stock'|'Field'|'Admin';visible:(s:Staff)=>boolean;menu?:boolean}
 // Built from the signed-in staff permissions only (never from loaded data), so offline reloads keep the nav.
 export const sections:Section[]=[
  {id:'overview',label:'Overview',icon:'grid',group:'Work',visible:()=>true},
  {id:'requests',label:'Requests',icon:'inbox',group:'Work',visible:s=>can(s,'approve','issue')},
  {id:'people',label:'People',icon:'users',group:'Work',visible:s=>can(s,'people','issue','approve')},
  {id:'catalogue',label:'Catalogue',icon:'package',group:'Stock',visible:canSeeStock},
+ {id:'scan',label:'Scan',icon:'scan',group:'Stock',visible:canSeeStock,menu:false},
  {id:'movements',label:'Movements',icon:'swap',group:'Stock',visible:s=>can(s,'inventory','issue','purchasing')},
  {id:'purchasing',label:'Purchasing',icon:'truck',group:'Stock',visible:s=>can(s,'purchasing')},
  {id:'sites',label:'Sites',icon:'pin',group:'Field',visible:s=>can(s,'sites','check')},
