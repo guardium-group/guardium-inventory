@@ -9,7 +9,7 @@ export type CountDraft={version:1;id:string;location:string;locationLabel:string
 export type Conflict={line:string;item:string;expected:number;now:number;last?:{kind:string;quantity:number;at:string}}
 export type Posted={id:string;item:string;kind:'increase'|'decrease';quantity:number;reason:'Opening count'|'Stock count';before:number;counted:number}
 
-/** Begins a count of one location from fresh stock rows; asset-tracked items are left out (spec §4.3). */
+/** Begins a count of one location from fresh stock rows; asset-tracked items are left out (spec §5.1). */
 export function startCount(o:{id:string;location:string;locationLabel:string;startedAt:string;stock:StockRow[];labelOf:(item:string)=>string;countable:(item:string)=>boolean}):CountDraft{
  const rows=o.stock.filter(r=>r.location===o.location&&o.countable(r.item))
  return {version:1,id:o.id,location:o.location,locationLabel:o.locationLabel,startedAt:o.startedAt,
