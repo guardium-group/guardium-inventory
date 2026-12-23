@@ -31,7 +31,8 @@ const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
 const MISSING_CATALOGUE="This phone has no catalogue data yet, so scans can't be matched. Your count is saved; carry on when you're back online."
 
 export function Count(){
- const {rows,staff,api,status,refresh,notify}=useWorkspace()
+ const {rows,staff,status,online,refresh,notify}=useWorkspace()
+ const [checking,setChecking]=useState(false),checkingRef=useRef(false)
  const [draft,setDraft]=useState<CountDraft|null|undefined>(undefined)
  const draftRef=useRef<CountDraft|null>(null)
  const [camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState('')
@@ -59,16 +60,40 @@ export function Count(){
   if(startingRef.current)return
   startingRef.current=true;setStarting(true);setError('');setChoosing(false)
   try{
-   await refresh().catch(()=>{}) // an item added since the app loaded must be known
-   const [stock,fresh]=await Promise.all([api<StockRow[]>('stock'),api<RecordRow[]>('records')])
-   const items=new Map(fresh.filter(r=>r.kind==='item').map(r=>[r.id,r]))
-   const next=startCount({id:crypto.randomUUID(),location:place.id,locationLabel:locationLabelOf(place),startedAt:new Date().toISOString(),stock,
+   const got=await refresh() // one load: an item added since the app loaded must be known
+   if(!got.rows||!got.stock){setError("Couldn't load the stock for this location. Check your signal and try again.");return}
+   const items=new Map(got.rows.filter(r=>r.kind==='item').map(r=>[r.id,r]))
+   const next=startCount({id:crypto.randomUUID(),location:place.id,locationLabel:locationLabelOf(place),startedAt:new Date().toISOString(),stock:got.stock as StockRow[],
     labelOf:i=>{const it=items.get(i);return it?skuLabel(it):i},countable:i=>{const it=items.get(i);return !!it&&it.data.serialized!==true}})
    draftRef.current=next;setDraft(next);saveDraft(staff.id,next);setNotice('')
   }catch{setError("Couldn't load the stock for this location. Check your signal and try again.")}
   finally{startingRef.current=false;setStarting(false)}
  }
+ // The known-code branches, shared by a first read and by the re-check of an unknown code.
+ function act(r:ReturnType<typeof resolveCode>,d:CountDraft,all:RecordRow[]){
+  if(r.kind==='location'){if(isOtherLocation(d,r.row.id)){feedback('problem');setOther(r.row)};return}
+  if(r.kind==='asset'){
+   const owner=all.find(x=>x.id===r.row.data.item)
+   return problem((owner?String(owner.data.name):'This item')+" is tracked as individual assets, so it isn't counted here.")
+  }
+  if(r.kind==='item'){
+   if(r.row.data.serialized===true)return problem(String(r.row.data.name)+" is tracked as individual assets, so it isn't counted here.")
+   return scanItem(r.row)
+  }
+ }
+ async function recheck(c:string){
+  checkingRef.current=true;setChecking(true)
+  try{
+   const got=await refresh().catch(()=>({} as {rows?:RecordRow[]}))
+   if(!got.rows)return problem("Couldn't check this code. Check your signal and try again.")
+   const d=draftRef.current;if(!d)return
+   const r=resolveCode(c,got.rows)
+   if(r.kind==='unknown'){feedback('problem');setLinking(c)}
+   else act(r,d,got.rows)
+  }finally{checkingRef.current=false;setChecking(false)}
+ }
  function handle(c:string){
+  if(checkingRef.current)return
   if(!rows.length){feedback('problem');return}
   setNotice('')
   const r=resolveCode(c,rows),d=draftRef.current
@@ -77,16 +102,9 @@ export function Count(){
    else problem('Scan the location label first.')
    return
   }
-  if(r.kind==='location'){if(isOtherLocation(d,r.row.id)){feedback('problem');setOther(r.row)};return}
-  if(r.kind==='asset'){
-   const owner=rows.find(x=>x.id===r.row.data.item)
-   return problem((owner?String(owner.data.name):'This item')+" is tracked as individual assets, so it isn't counted here.")
-  }
-  if(r.kind==='item'){
-   if(r.row.data.serialized===true)return problem(String(r.row.data.name)+" is tracked as individual assets, so it isn't counted here.")
-   return scanItem(r.row)
-  }
-  feedback('problem');setLinking(c)
+  if(r.kind!=='unknown')return act(r,d,rows)
+  if(!online)return problem("That code isn't in the data on this phone. Link it to an item when you're back online.")
+  void recheck(c)
  }
  function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){handle(c);setTyped('')}}
  function startEdit(item:string,counted:number){editingRef.current=item;setEditing(item);setEditValue(String(counted))}
@@ -119,13 +137,14 @@ export function Count(){
     </>}
     {camera==='unavailable'&&<Alert tone="warning">No camera is available on this device. Type the code instead.</Alert>}
     {camera==='failed'&&<Alert tone="warning">The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.</Alert>}
-    <Scanner paused={!!other||!!linking||choosing||starting} onState={setCamera} onRead={r=>handle(r.code)}/>
+    <Scanner paused={!!other||!!linking||choosing||starting||checking} onState={setCamera} onRead={r=>handle(r.code)}/>
     <form onSubmit={find} className="mt-4">
      <Field label="Code"><Input value={typed} onChange={e=>setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="font-mono"/></Field>
      <div className="mt-3 flex gap-2"><button type="submit" className={buttonClass('primary','md','flex-1')}>{draft?'Add':'Find'}</button></div>
     </form>
     {!draft&&<button type="button" className={buttonClass('outline','md','mt-3 w-full')} onClick={()=>{setSearch('');setChoosing(true)}}><Icon name="pin"/>Choose a location instead</button>}
     {starting&&<p className="mt-3 text-[13.5px] text-muted" role="status">Loading the stock for this location…</p>}
+    {checking&&<p className="mt-3 text-[13.5px] text-muted" role="status">Checking this code…</p>}
    </div>
    <div>
     {!rows.length&&status!=='loading'&&<Alert tone="warning" live className="mb-3">{MISSING_CATALOGUE}</Alert>}
