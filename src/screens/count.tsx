@@ -1,0 +1,167 @@
+import {useEffect,useRef,useState,type FormEvent} from 'react'
+import type {RecordRow} from '../api'
+import {useWorkspace} from '../app/workspace-data'
+import {can} from '../app/nav'
+import {navigate} from '../app/router'
+import {buttonClass,cn,Field,Input} from '../ui'
+import {Icon} from '../components/icons'
+import {Scanner,type ScanState} from '../components/scanner'
+import {Sheet} from '../components/ui/sheet'
+import {Alert,PageHeader,SearchInput} from '../components/ui/kit'
+import {ConfirmDialog} from '../components/confirm-dialog'
+import {LinkPicker,itemLabel} from '../components/link-barcode'
+import {normaliseCode} from '../lib/scan/codes'
+import {feedback,primeAudio} from '../lib/scan/feedback'
+import {formatTime,resolveCode} from '../lib/inventory'
+import {addScan,isOtherLocation,setCount,startCount,totals,type CountDraft,type StockRow} from '../lib/scan/count'
+import {local,remove} from '../offline'
+
+// Every save, read and removal of a draft runs one after another on this chain. Each local() call opens IndexedDB on its own,
+// so without it an older draft could be written last after fast scans (same approach as the serial append in lib/label-log.ts).
+const draftKey=(staffId:string)=>'scan-draft:'+staffId
+let chain:Promise<unknown>=Promise.resolve()
+const queue=<T,>(job:()=>Promise<T>):Promise<T|undefined>=>{const next=chain.then(job).catch(()=>undefined);chain=next;return next}
+export const readDraft=(staffId:string)=>queue(()=>local<CountDraft>(draftKey(staffId)))
+export const saveDraft=(staffId:string,draft:CountDraft)=>{void queue(()=>local(draftKey(staffId),draft))}
+export const discardDraft=(staffId:string)=>queue(()=>remove(draftKey(staffId)))
+
+const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
+export const locationLabelOf=(r:RecordRow)=>String(r.data.name||'Location')+(r.data.code?' · '+r.data.code:'')
+const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
+const MISSING_CATALOGUE="This phone has no catalogue data yet, so scans can't be matched. Your count is saved; carry on when you're back online."
+
+export function Count(){
+ const {rows,staff,api,status,refresh,notify}=useWorkspace()
+ const [draft,setDraft]=useState<CountDraft|null|undefined>(undefined)
+ const draftRef=useRef<CountDraft|null>(null)
+ const [camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState('')
+ const [choosing,setChoosing]=useState(false),[search,setSearch]=useState(''),[starting,setStarting]=useState(false),startingRef=useRef(false)
+ const [other,setOther]=useState<RecordRow|null>(null),[linking,setLinking]=useState<string|null>(null),[reviewing,setReviewing]=useState(false)
+ const [flash,setFlash]=useState<string|null>(null),flashTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
+ const [editing,setEditing]=useState<string|null>(null),editingRef=useRef<string|null>(null),[editValue,setEditValue]=useState('')
+ const allowed=can(staff,'inventory')
+ useEffect(()=>{
+  let live=true
+  void readDraft(staff.id).then(d=>{if(live){draftRef.current=d??null;setDraft(d??null)}})
+  return()=>{live=false;clearTimeout(flashTimer.current)}
+ },[staff.id])
+
+ function update(change:(d:CountDraft)=>CountDraft){
+  const d=draftRef.current;if(!d)return
+  const next=change(d);draftRef.current=next;setDraft(next);saveDraft(staff.id,next)
+ }
+ const problem=(text:string)=>{feedback('problem');setNotice(text)}
+ function scanItem(item:RecordRow){
+  update(d=>addScan(d,item.id,d.expected[item.id]?.label??skuLabel(item),()=>crypto.randomUUID()))
+  feedback('good');setFlash(item.id);clearTimeout(flashTimer.current);flashTimer.current=setTimeout(()=>setFlash(null),600)
+ }
+ async function begin(place:RecordRow){
+  if(startingRef.current)return
+  startingRef.current=true;setStarting(true);setError('');setChoosing(false)
+  try{
+   await refresh().catch(()=>{}) // an item added since the app loaded must be known
+   const [stock,fresh]=await Promise.all([api<StockRow[]>('stock'),api<RecordRow[]>('records')])
+   const items=new Map(fresh.filter(r=>r.kind==='item').map(r=>[r.id,r]))
+   const next=startCount({id:crypto.randomUUID(),location:place.id,locationLabel:locationLabelOf(place),startedAt:new Date().toISOString(),stock,
+    labelOf:i=>{const it=items.get(i);return it?skuLabel(it):i},countable:i=>{const it=items.get(i);return !!it&&it.data.serialized!==true}})
+   draftRef.current=next;setDraft(next);saveDraft(staff.id,next);setNotice('')
+  }catch{setError("Couldn't load the stock for this location. Check your signal and try again.")}
+  finally{startingRef.current=false;setStarting(false)}
+ }
+ function handle(c:string){
+  if(!rows.length){feedback('problem');return}
+  setNotice('')
+  const r=resolveCode(c,rows),d=draftRef.current
+  if(!d){
+   if(r.kind==='location')void begin(r.row)
+   else problem('Scan the location label first.')
+   return
+  }
+  if(r.kind==='location'){if(isOtherLocation(d,r.row.id)){feedback('problem');setOther(r.row)};return}
+  if(r.kind==='asset'){
+   const owner=rows.find(x=>x.id===r.row.data.item)
+   return problem((owner?String(owner.data.name):'This item')+" is tracked as individual assets, so it isn't counted here.")
+  }
+  if(r.kind==='item'){
+   if(r.row.data.serialized===true)return problem(String(r.row.data.name)+" is tracked as individual assets, so it isn't counted here.")
+   return scanItem(r.row)
+  }
+  feedback('problem');setLinking(c)
+ }
+ function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){handle(c);setTyped('')}}
+ function startEdit(item:string,counted:number){editingRef.current=item;setEditing(item);setEditValue(String(counted))}
+ function commit(item:string){
+  if(editingRef.current!==item)return
+  editingRef.current=null;setEditing(null)
+  const text=editValue.trim(),n=Number(text)
+  if(!text||!Number.isInteger(n)||n<0||n>1_000_000)return notify('error','Enter a whole number from 0 to 1,000,000.')
+  update(d=>setCount(d,item,n))
+ }
+
+ if(!allowed)return <div><PageHeader title="Count a location" actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/><Alert tone="warning">Counting needs the inventory permission.</Alert></div>
+ if(draft===undefined)return <div><PageHeader title="Count a location"/></div>
+ if(reviewing&&draft)return <div>
+  <PageHeader title="Review count" actions={<button type="button" className={buttonClass('outline')} onClick={()=>setReviewing(false)}><Icon name="left"/>Back to counting</button>}/>
+ </div>
+
+ const places=rows.filter(r=>r.kind==='location'&&!r.closed_at&&(()=>{const q=search.toLowerCase().split(/\s+/).filter(Boolean),h=(String(r.data.name||'')+' '+String(r.data.code||'')).toLowerCase();return q.every(w=>h.includes(w))})()).sort((a,b)=>String(a.data.name).localeCompare(String(b.data.name)))
+ const sum=draft?totals(draft):null
+ return <div onPointerDown={primeAudio}>
+  <PageHeader title={draft?'Counting '+draft.locationLabel:'Count a location'} description={draft?'started '+formatTime(draft.startedAt)+' · saved on this phone':'Scan the location label to start'} actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/>
+  <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
+   <div>
+    {camera==='blocked'&&<>
+     <Alert tone="warning" title="The camera is blocked for this app.">Allow camera access, then come back. You can type the code under the label meanwhile.</Alert>
+     <details open className="mt-4 text-[13.5px]"><summary className="min-h-11 cursor-pointer py-2.5 font-semibold">How to allow the camera</summary>
+      <p className="mt-1"><b>iPhone:</b> Settings → Apps → Safari → Camera → Allow.</p>
+      <p className="mt-1"><b>Android:</b> in Chrome, tap the icon left of the address → Permissions → Camera → Allow.</p>
+     </details>
+    </>}
+    {camera==='unavailable'&&<Alert tone="warning">No camera is available on this device. Type the code instead.</Alert>}
+    {camera==='failed'&&<Alert tone="warning">The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.</Alert>}
+    <Scanner paused={!!other||!!linking||choosing||starting} onState={setCamera} onRead={r=>handle(r.code)}/>
+    <form onSubmit={find} className="mt-4">
+     <Field label="Code"><Input value={typed} onChange={e=>setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="font-mono"/></Field>
+     <div className="mt-3 flex gap-2"><button type="submit" className={buttonClass('primary','md','flex-1')}>{draft?'Add':'Find'}</button></div>
+    </form>
+    {!draft&&<button type="button" className={buttonClass('outline','md','mt-3 w-full')} onClick={()=>{setSearch('');setChoosing(true)}}><Icon name="pin"/>Choose a location instead</button>}
+    {starting&&<p className="mt-3 text-[13.5px] text-muted" role="status">Loading the stock for this location…</p>}
+   </div>
+   <div>
+    {!rows.length&&status!=='loading'&&<Alert tone="warning" live className="mb-3">{MISSING_CATALOGUE}</Alert>}
+    {error&&<Alert tone="error" live className="mb-3">{error}</Alert>}
+    {notice&&<Alert tone="warning" live className="mb-3">{notice}</Alert>}
+    {draft&&<>
+     <p className="text-[13.5px] text-muted">Scan each item. The same code counts again once it has left the camera's view.</p>
+     {draft.inspection>0&&<Alert tone="info" className="mt-3">{draft.inspection>1?draft.inspection+" awaiting inspection are recorded here. Don't count those.":"1 awaiting inspection is recorded here. Don't count it."}</Alert>}
+     <ul className="mt-3">
+      {draft.lines.map(l=>{
+       const cut=l.label.lastIndexOf(' · '),title=cut>0?l.label.slice(0,cut):l.label,sku=cut>0?l.label.slice(cut+3):''
+       return <li key={l.item} className={cn('flex min-h-14 items-center justify-between gap-3 border-b border-line px-1 py-2 transition-colors duration-300',flash===l.item&&'bg-green-50')}>
+        <span className="min-w-0"><b className="block text-[14px]">{title}</b>{sku&&<span className="font-mono text-[12.5px] text-muted">{sku}</span>}</span>
+        {editing===l.item
+         ?<input autoFocus type="text" inputMode="numeric" min={0} aria-label={'New count for '+l.label} value={editValue} onChange={e=>setEditValue(e.target.value)} onFocus={e=>e.target.select()} onBlur={()=>commit(l.item)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();commit(l.item)}if(e.key==='Escape'){editingRef.current=null;setEditing(null)}}} className="field !w-24 text-center font-mono"/>
+         :<button type="button" aria-label={'Count for '+l.label+': '+l.counted} onClick={()=>startEdit(l.item,l.counted)} className={buttonClass('outline','md','min-h-11 min-w-14 font-mono text-[16px]')}>{l.counted}</button>}
+       </li>
+      })}
+     </ul>
+     <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-3 border-t border-line bg-white py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <span className="text-[14px] font-semibold">{plural(sum!.items,'item','items')} · {plural(sum!.units,'unit','units')}</span>
+      <button type="button" className={buttonClass('primary')} onClick={()=>setReviewing(true)}>Review</button>
+     </div>
+    </>}
+   </div>
+  </div>
+  {choosing&&<Sheet open onOpenChange={o=>{if(!o)setChoosing(false)}} title="Choose a location">
+   <div className="px-5 py-3">
+    <SearchInput label="Search locations" placeholder="Search locations" value={search} onChange={setSearch}/>
+    <ul className="mt-2">
+     {places.map(p=><li key={p.id} className="border-b border-line last:border-0"><button type="button" onClick={()=>void begin(p)} className="flex min-h-14 w-full flex-col justify-center py-2 text-left"><b className="text-[14px]">{String(p.data.name)}</b>{p.data.code?<span className="font-mono text-[12.5px] text-muted">{String(p.data.code)}</span>:null}</button></li>)}
+     {!places.length&&<li className="py-4 text-[13.5px] text-muted">No location matches.</li>}
+    </ul>
+   </div>
+  </Sheet>}
+  {other&&draft&&<ConfirmDialog title={"That's the label for "+locationLabelOf(other)} body={'Finish '+draft.locationLabel+' first. Review it and post, then you can count '+locationLabelOf(other)+' straight away.'} cancel="Keep counting" confirm={'Review '+draft.locationLabel} onCancel={()=>setOther(null)} onConfirm={()=>{setOther(null);setReviewing(true)}}/>}
+  {linking&&draft&&<LinkPicker code={linking} rows={rows} onClose={()=>setLinking(null)} onLinked={item=>{setLinking(null);if(item.data.serialized===true)problem(String(item.data.name)+" is tracked as individual assets, so it isn't counted here.");else scanItem(item)}}/>}
+ </div>
+}
