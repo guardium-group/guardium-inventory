@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState,type FormEvent} from 'react'
+import {Fragment,useEffect,useMemo,useState,type FormEvent} from 'react'
 import type {RecordRow,Send,Staff} from './api'
 import {Button,Card,Field,Input,buttonClass} from './ui'
 import {draftTerms,movementKinds,permissionNames} from './domain'
@@ -18,6 +18,7 @@ import {Activity} from './screens/activity'
 import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/kit'
 import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
+import {BarcodeField} from './components/barcode-field'
 import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
 import {labelText,printLabel} from './lib/labels'
 import {sections} from './app/nav'
@@ -90,8 +91,8 @@ function Reports(){
 }
 
 type Kind='item'|'location'|'manufacturer'|'reason'|'employee'|'site'|'supplier'|'asset'
-export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
-const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',email:'Email',notes:'Notes',group:'Group'}
+export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type','code'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
+const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',code:'Location code',email:'Email',notes:'Notes',group:'Group'}
 const titles:Record<Kind,string>={item:'Catalogue',location:'Stock locations',manufacturer:'Manufacturers',reason:'Return reasons',employee:'Employees',site:'Sites and checklists',supplier:'Suppliers',asset:'Serialized assets'}
 
 /** Add/edit form for one record type. Posts the same payload as before to records/<kind>. */
@@ -101,16 +102,20 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
   e.preventDefault();const form=e.currentTarget,values=new FormData(form),next:Record<string,unknown>={}
   for(const k of editorFields[kind]){
    const v=String(values.get(k)||'').trim()
-   next[k]=k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
+   next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
   }
-  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.')){form.reset();onDone?.()}
+  if(kind==='item'){try{const b=JSON.parse(String(values.get('barcodes')||'[]'));next.barcodes=Array.isArray(b)?b:[]}catch{next.barcodes=[]}}
+  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),{barsFit}=long?await import('./lib/labels'):{barsFit:()=>true}
+  const done=(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.'
+  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),barsFit(long)?done:'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.')){form.reset();onDone?.()}
  }
  return <form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{editorFields[kind].map(k=>{
   const check=['requestable','serialized'].includes(k)
   if(check)return <label key={k} className="my-2 flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name={k} defaultChecked={data[k]===true}/>{captions[k]}</label>
-  return <Field key={k} label={captions[k]||k}>
+  if(k==='code')return <Field key={k} label={captions[k]}><Input name="code" required={!editing} pattern="[A-Za-z0-9\-]{1,20}" maxLength={20} autoCapitalize="characters" defaultValue={data.code||''} onInput={e=>{e.currentTarget.value=e.currentTarget.value.toUpperCase()}}/>{editing&&<span className="mt-1 block text-[12.5px] font-normal text-muted">Asked for when you print a label. Letters, numbers and dashes, up to 20.</span>}</Field>
+  return <Fragment key={k}>{k==='threshold'&&kind==='item'&&<BarcodeField defaultValue={Array.isArray(data.barcodes)?data.barcodes:[]}/>}<Field label={captions[k]||k}>
    {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item').filter(i=>i.data.serialized)}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'?'date':k==='threshold'?'number':k==='email'?'email':k==='phone'?'tel':'text'} min={k==='threshold'?0:undefined} defaultValue={data[k]??(k==='threshold'?0:'')}/>}
-  </Field>})}</div>
+  </Field></Fragment>})}</div>
   <div className="mt-3 flex flex-wrap gap-2"><button className={buttonClass('primary')}>{submitLabel||(editing?'Save changes':'Add '+(kind==='item'?'item':kind))}</button>{onDone&&<button type="button" className={buttonClass('outline')} onClick={onDone}>Cancel</button>}</div>
  </form>
 }

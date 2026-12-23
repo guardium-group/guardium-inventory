@@ -304,6 +304,78 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+ // Forms: add and remove an item barcode, location codes, the too-long warning.
+ {
+  const browser=await chromium.launch({channel:'chrome'})
+  try{
+   const {context,page}=await open(browser,'/#/catalogue?edit='+ids.sku['UNI-LSS-M'],{viewport:{width:1280,height:800},isMobile:false,hasTouch:false},undefined,'issuer')
+   const form=sheet(page),barcodes=()=>demo.state.records.find(r=>r.id===ids.sku['UNI-LSS-M']).data.barcodes
+   await form.getByText('Up to 10. Each barcode can belong to one item only.').waitFor()
+   await form.getByRole('button',{name:'Remove 4006381333931'}).waitFor()
+   await form.getByLabel('Add a barcode').fill('036000291452')
+   await form.getByRole('button',{name:'Add',exact:true}).click()
+   await form.getByRole('button',{name:'Remove 0036000291452'}).waitFor()
+   await form.getByRole('button',{name:'Save changes'}).click()
+   await form.waitFor({state:'detached'})
+   assert.deepEqual(barcodes(),['4006381333931','0036000291452'])
+   await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-M'])
+   await sheet(page).getByText('0036000291452').waitFor()
+   console.log('✓ add a barcode in the item form')
+   await page.goto(demo.url+'/#/catalogue?edit='+ids.sku['UNI-LSS-M'])
+   await sheet(page).getByRole('button',{name:'Remove 0036000291452'}).click()
+   await sheet(page).getByRole('button',{name:'Save changes'}).click()
+   await sheet(page).waitFor({state:'detached'})
+   assert.deepEqual(barcodes(),['4006381333931'])
+   await page.goto(demo.url+'/#/catalogue?edit='+ids.sku['UNI-LSS-M'])
+   await sheet(page).getByRole('button',{name:'Remove 4006381333931'}).click()
+   await sheet(page).getByRole('button',{name:'Save changes'}).click()
+   await sheet(page).waitFor({state:'detached'})
+   assert.deepEqual(barcodes()??[],[],'an empty list is sent and clears the barcodes')
+   console.log('✓ remove a barcode in the item form')
+   // Location codes.
+   await page.goto(demo.url+'/#/catalogue?tab=location')
+   await page.getByRole('button',{name:'Add',exact:true}).click()
+   await page.getByLabel('Name').fill('Shelf D');await page.getByLabel('Type').selectOption('shelf')
+   const code=page.getByLabel('Location code')
+   await page.getByRole('button',{name:'Add location'}).click()
+   assert.equal(await code.evaluate(el=>el.validity.valueMissing),true,'a new location needs a code')
+   await code.fill('A_03')
+   assert.equal(await code.evaluate(el=>el.validity.patternMismatch),true,'the pattern is live: A_03 is invalid')
+   await code.fill('c-01')
+   assert.equal(await code.inputValue(),'C-01','uppercased as typed')
+   assert.equal(await code.evaluate(el=>el.validity.valid),true)
+   await page.getByRole('button',{name:'Add location'}).click()
+   await page.getByText('Added Shelf D.').waitFor()
+   assert.equal(demo.state.records.find(r=>r.kind==='location'&&r.data.name==='Shelf D').data.code,'C-01')
+   console.log('✓ new locations need a code; c-01 saves as C-01')
+   await page.getByRole('button',{name:'Edit Shelf C'}).click()
+   assert.equal(await page.getByLabel('Location code').evaluate(el=>el.required),false,'optional when editing')
+   await page.getByText('Asked for when you print a label. Letters, numbers and dashes, up to 20.').waitFor()
+   // A SKU too long for bars saves, with the one warning toast.
+   await page.goto(demo.url+'/#/catalogue?edit=new')
+   await sheet(page).getByLabel('Name').fill('Long one');await sheet(page).getByLabel('SKU').fill('LONG-'.repeat(12)+'END')
+   await sheet(page).getByLabel('Category').selectOption('uniform')
+   await sheet(page).getByRole('button',{name:'Add item'}).click()
+   await page.getByText('Saved. "'+'LONG-'.repeat(12)+'END" is too long to print as a barcode, so its labels will show the QR code and text only.').waitFor()
+   assert.equal(await page.getByText(/^Added Long one/).count(),0,'one toast, not two')
+   console.log('✓ too-long warning replaces the plain toast')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // The Catalogue's own Scan button uses the live camera.
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'UNI-LSS-M'}]))
+  try{
+   const {context,page}=await open(browser,'/#/catalogue',{viewport:{width:1280,height:800},isMobile:false,hasTouch:false},undefined,'issuer')
+   await page.getByRole('button',{name:'Scan a label'}).click()
+   await page.getByRole('dialog').waitFor()
+   await page.waitForFunction(()=>/q=UNI-LSS-M/i.test(location.hash),null,{timeout:20000})
+   await page.getByRole('dialog').waitFor({state:'detached'})
+   assert.equal(await page.locator('table tbody tr').count(),1,'the list is filtered to that item')
+   console.log('✓ Catalogue scan: live camera filters to the item')
+   await context.close()
+  }finally{await browser.close()}
+ }
  console.log('Scan journeys passed.')
 }finally{await rm(dir,{recursive:true,force:true});await new Promise(r=>demo.server.close(r))}
 process.exit(0)

@@ -1,4 +1,4 @@
-import {useMemo,useRef,useState} from 'react'
+import {useMemo,useState} from 'react'
 import {DropdownMenu} from 'radix-ui'
 import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
@@ -9,7 +9,8 @@ import {Icon} from '../components/icons'
 import {ItemPanel} from '../components/record-panels'
 import {StatusBadge} from '../components/ui/badge'
 import {Sheet} from '../components/ui/sheet'
-import {Alert,EmptyState,FilterSelect,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
+import {ScanDialog} from '../components/barcode-field'
+import {EmptyState,FilterSelect,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
 import {Editor,EditorForm} from '../workspace'
 import {labelText,printLabel} from '../lib/labels'
 import {normaliseCode} from '../lib/scan/codes'
@@ -20,16 +21,6 @@ type Tab='stock'|'location'|'manufacturer'|'reason'|'asset'
 const sizeOrder=['XS','S','M','L','XL','2XL','3XL','4XL','5XL','One size']
 const sortSizes=(a:string,b:string)=>(sizeOrder.indexOf(a)+1||99)-(sizeOrder.indexOf(b)+1||99)||a.localeCompare(b)
 
-async function decodePhoto(file:File){
- const {default:jsQR}=await import('jsqr')
- const image=await createImageBitmap(file),canvas=document.createElement('canvas')
- canvas.width=image.width;canvas.height=image.height
- const context=canvas.getContext('2d')!;context.drawImage(image,0,0);image.close()
- const data=context.getImageData(0,0,canvas.width,canvas.height),result=jsQR(data.data,data.width,data.height)
- if(!result)throw new Error('No QR label found in that photo. Try again closer, or type the code printed under the label.')
- return result.data
-}
-
 export function Catalogue({params}:{params:URLSearchParams}){
  const ws=useWorkspace(),{staff,rows,stock,status,api,save,notify}=ws
  const inventory=can(staff,'inventory')
@@ -37,8 +28,7 @@ export function Catalogue({params}:{params:URLSearchParams}){
  const q=params.get('q')||'',category=params.get('category')||'',size=params.get('size')||'',location=params.get('location')||''
  const openId=params.get('id'),editing=params.get('edit')
  const set=(next:Record<string,string|undefined|null>)=>replaceParams('catalogue',{tab:tab==='stock'?undefined:tab,stock:filter==='all'?undefined:filter,q,category,size,location,id:openId,edit:editing,...next})
- const [scanError,setScanError]=useState(''),[scanning,setScanning]=useState(false)
- const fileRef=useRef<HTMLInputElement>(null)
+ const [scanning,setScanning]=useState(false)
 
  const items=useMemo(()=>rows.filter(r=>r.kind==='item').map(item=>{
   const now=availableNow(item.id,stock,rows),balances=itemBalances(item.id,stock,rows).filter(b=>b.kind==='location')
@@ -62,10 +52,6 @@ export function Catalogue({params}:{params:URLSearchParams}){
  const open=items.find(x=>x.item.id===openId)
  const editingItem=editing&&editing!=='new'?rows.find(r=>r.id===editing):null
  const print=(r:RecordRow)=>{void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))}
- async function scan(file:File){
-  setScanError('');setScanning(true)
-  try{set({q:await decodePhoto(file),id:null})}catch(e){setScanError((e as Error).message)}finally{setScanning(false);if(fileRef.current)fileRef.current.value=''}
- }
  const locationLabel=(x:typeof items[number])=>x.balances.length===0?'—':x.balances.length===1?x.balances[0].name:x.balances.length+' locations'
  const tabs:{value:Tab;label:string}[]=[{value:'stock',label:'Stock'},...(inventory?[{value:'location' as Tab,label:'Locations'},{value:'manufacturer' as Tab,label:'Manufacturers'},{value:'reason' as Tab,label:'Return reasons'},{value:'asset' as Tab,label:'Assets'}]:[])]
 
@@ -77,8 +63,8 @@ export function Catalogue({params}:{params:URLSearchParams}){
    <div className="flex flex-col gap-2 border-b border-line p-3 lg:flex-row lg:flex-wrap lg:items-center">
     <div className="flex min-w-0 flex-1 gap-2 lg:max-w-[460px]">
      <SearchInput className="min-w-0 flex-1" shortcut label="Search stock or enter a label code" placeholder="Search item, SKU, size or code" value={q} onChange={v=>set({q:v||undefined,id:null})}/>
-     <button type="button" onClick={()=>fileRef.current?.click()} disabled={scanning} className={buttonClass('outline','md','shrink-0')} aria-label="Scan a QR label"><Icon name="scan"/><span className="max-sm:sr-only">{scanning?'Reading…':'Scan'}</span></button>
-     <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={e=>{const f=e.target.files?.[0];if(f)void scan(f)}}/>
+     <button type="button" onClick={()=>setScanning(true)} className={buttonClass('outline','md','shrink-0')} aria-label="Scan a label"><Icon name="scan"/><span className="max-sm:sr-only">Scan</span></button>
+     {scanning&&<ScanDialog title="Scan a label" onClose={()=>setScanning(false)} onRead={r=>{setScanning(false);set({q:r.code,id:null})}}/>}
     </div>
     <div className="grid grid-cols-3 gap-2 lg:flex">
      <FilterSelect label="Category" value={category} onChange={v=>set({category:v||undefined})} options={[{value:'',label:'Category'},...categories.map(c=>({value:c,label:c[0].toUpperCase()+c.slice(1)}))]}/>
@@ -87,7 +73,6 @@ export function Catalogue({params}:{params:URLSearchParams}){
     </div>
     <Segmented className="lg:ml-auto" label="Stock level" value={filter} onChange={v=>set({stock:v==='all'?undefined:v})} options={[{value:'all',label:'All',count:counts.all},{value:'low',label:'Low',count:counts.low},{value:'out',label:'Out',count:counts.out},{value:'inspection',label:'Inspection',count:counts.inspection}]}/>
    </div>
-   {scanError&&<Alert tone="warning" className="m-3" live>{scanError}</Alert>}
    {match&&match.kind!=='item'&&<MatchedLabel row={match.row} rows={rows} stock={stock} onClear={()=>set({q:undefined})} onPrint={()=>print(match.row)}/>}
    {status==='loading'?<SkeletonRows rows={8}/>:shown.length===0?<EmptyState icon="package" title={items.length?'No stock matches these filters':'No catalogue items yet'} action={(q||category||size||location||filter!=='all')?<button type="button" className={buttonClass('outline')} onClick={()=>replaceParams('catalogue',{})}>Clear filters</button>:undefined}>{q&&!match?'Check the code, or search by name, SKU or size.':undefined}</EmptyState>:<>
    <table className="hidden w-full md:table">
