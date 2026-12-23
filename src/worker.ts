@@ -9,6 +9,7 @@ import {completedPasswordMetadata, firstSignInState, newPassword, staffSessionAl
 import { toCsv } from './report-format'
 import { describeAccess,describeChange,recordLabel,type Access } from './lib/activity'
 import { normaliseCode,isLocationCode } from './lib/scan/codes'
+import type { Conflict } from './lib/scan/count'
 import { movementKinds,permissionNames,stockDelta } from './domain'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
@@ -393,6 +394,57 @@ app.post('/api/staff/movements',async c=>{
   await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset?.toLowerCase()})
  })
  return c.json({ok:true})
+})
+const countBatch=z.object({id:uuid,kind:z.literal('count'),location:uuid,startedAt:z.iso.datetime({offset:true}),lines:z.array(z.object({id:uuid,item:uuid,counted:z.number().int().min(0).max(1000000),expected:z.number().int().min(0).max(1000000)})).min(1).max(500)})
+type Posted={id:string;item:string;kind:string;quantity:number;reason:string;before:number;counted:number}
+/** Posts a whole stock count at one location. Refused with 409 (nothing written, claim released) if any line's expected figure no longer matches the stock. */
+app.post('/api/staff/movements/batch',async c=>{
+ const s=c.var.staff
+ need(s,'inventory')
+ const b=countBatch.parse(await c.req.json())
+ if(new Set(b.lines.map(l=>l.item.toLowerCase())).size<b.lines.length||new Set(b.lines.map(l=>l.id.toLowerCase())).size<b.lines.length)throw new Fault('Each item can appear once in a count')
+ const out=await c.var.db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'count')){
+   const [entry]=await tx.execute<{details:{unchanged?:number;lines?:{item:string}[]}}>(sql`select details from inventory.audit where action='count.post' and details->>'list'=${b.id} order by id desc limit 1`)
+   const rows=await tx.execute<{id:string;item:string;kind:string;quantity:number;details:{reason:string;before:number;counted:number}}>(sql`select id,item,kind,quantity,details from inventory.movements where details->>'list'=${b.id}`)
+   const order=(entry?.details.lines??[]).map(l=>l.item)
+   const posted:Posted[]=rows.map(m=>({id:m.id,item:m.item,kind:m.kind,quantity:m.quantity,reason:m.details.reason,before:m.details.before,counted:m.details.counted})).sort((x,y)=>order.indexOf(x.item)-order.indexOf(y.item))
+   return {replayed:true,posted,unchanged:entry?.details.unchanged??0}
+  }
+  const [place]=await tx.execute<{kind:string}>(sql`select kind from inventory.records where id=${b.location}`)
+  if(place?.kind==='site')throw new Fault('Sites are counted with the movement form')
+  if(place?.kind!=='location')throw new Fault('Record not found',404)
+  const items=new Map<string,Row>()
+  for(const l of [...b.lines].sort((x,y)=>x.item<y.item?-1:x.item>y.item?1:0)){
+   const sku=await row(tx,l.item,'item',true)
+   if(sku.data.serialized)throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be counted here`)
+   items.set(l.item,sku)
+  }
+  const conflicts:Conflict[]=[]
+  for(const l of b.lines){
+   const [st]=await tx.execute<{available:number}>(sql`select available from inventory.stock where item=${l.item} and location=${b.location}`)
+   const now=st?.available??0
+   if(now===l.expected)continue
+   const [last]=await tx.execute<{kind:string;quantity:number;at:string}>(sql`select kind,quantity,created_at at from inventory.movements where item=${l.item} and (location=${b.location} or destination=${b.location}) order by created_at desc,id desc limit 1`)
+   conflicts.push({line:l.id,item:l.item,expected:l.expected,now,...(last?{last:{kind:last.kind,quantity:last.quantity,at:new Date(last.at).toISOString()}}:{})})
+  }
+  if(conflicts.length)throw new Fault('Stock changed while you were counting. Nothing was posted.',409,{conflicts})
+  const posted:Posted[]=[]
+  for(const l of b.lines){
+   const diff=l.counted-l.expected
+   if(!diff)continue
+   const kind=diff>0?'increase':'decrease',quantity=Math.abs(diff)
+   const [seen]=await tx.execute(sql`select 1 from inventory.movements where item=${l.item} and (location=${b.location} or destination=${b.location}) limit 1`)
+   const reason=seen?'Stock count':'Opening count'
+   await updateBalance(tx,l.item,b.location,...stockDelta(kind,quantity))
+   await tx.execute(sql`insert into inventory.movements(id,item,location,actor,kind,quantity,details) values(${l.id},${l.item},${b.location},${s.id},${kind},${quantity},${j({reason,list:b.id,before:l.expected,counted:l.counted})}::jsonb)`)
+   posted.push({id:l.id,item:l.item.toLowerCase(),kind,quantity,reason,before:l.expected,counted:l.counted})
+  }
+  const unchanged=b.lines.length-posted.length
+  await audit(tx,s,'count.post',b.location,{list:b.id,location:b.location.toLowerCase(),startedAt:b.startedAt,increases:posted.filter(p=>p.kind==='increase').length,decreases:posted.filter(p=>p.kind==='decrease').length,unchanged,lines:b.lines.map(l=>({item:l.item.toLowerCase(),before:l.expected,counted:l.counted}))})
+  return {ok:true,posted,unchanged}
+ })
+ return c.json(out)
 })
 app.post('/api/staff/orders/:id/cancel',async c=>{
  need(c.var.staff,'purchasing')
