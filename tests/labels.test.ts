@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {barModuleMm,barsFit,labelPatterns,labelRects,labelContent,sheetLayout,fitLabelText,MIN_MODULE_MM} from '../src/lib/labels'
+import {barModuleMm,barsFit,barsProblem,labelPatterns,labelRects,labelContent,sheetLayout,fitLabelText,MIN_MODULE_MM} from '../src/lib/labels'
 import {rasterise,readCodes} from './helpers/raster'
 import type {RecordRow} from '../src/api'
 const row=(id:string,kind:string,data:any):RecordRow=>({id,kind,data,created_at:'',updated_at:'',closed_at:null} as any)
@@ -62,6 +62,22 @@ describe('patterns that read back',()=>{
   expect(await readCodes(rasterise(r.qr,{x:4-0.146-0.958-0.1,y:0.046,w:1.158,h:1.158}),['QRCode'])).toEqual([v])
  },20000)
  it('minimum module is 0.33 mm',()=>expect(MIN_MODULE_MM).toBe(0.33))
+})
+describe('values Code 128 cannot carry',()=>{
+ for(const v of ['SHIRT–M','SHIRT’S','2×4','½ IN','CAFÉ-1','A'.repeat(250)])it(`gives ${v.length>20?'a 250-character value':v} no bars, but its QR reads back`,async()=>{
+  if(!/^[\x20-\x7E]+$/.test(v))expect(labelPatterns(v).bars).toBe('')
+  expect(barModuleMm(v)).toBeNull()
+  expect(barsFit(v)).toBe(false)
+  const r=labelRects(v,{x:0,y:0})
+  expect(r.bars).toEqual([])
+  expect(await readCodes(rasterise(r.qr,{x:4-0.146-0.958-0.1,y:0.046,w:1.158,h:1.158}),['QRCode'])).toEqual([v])
+ },20000)
+ it('names the problem: characters, long, or none',()=>{
+  expect(barsProblem('SHIRT–M')).toBe('characters')
+  expect(barsProblem('CAFÉ-1')).toBe('characters')
+  expect(barsProblem('A'.repeat(250))).toBe('long')
+  expect(barsProblem('SHIRT-XL')).toBeNull()
+ })
 })
 describe('clear space',()=>{
  for(const v of VALUES)it(`keeps ${v} clear`,()=>{

@@ -33,7 +33,7 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
   pages=contents.length?lib.sheetLayout(start,contents.length)[contents.length-1].page+1:0
  }
  const n=single?1:printable.length,sheets=single?1:pages
- const noBars=lib?contents.filter(c=>!lib.barsFit(c.value)).length:0
+ const problems=lib?contents.map(c=>lib.barsProblem(c.value)):[],noBars=problems.filter(Boolean).length,badChars=noBars>0&&problems.every(p=>p!=='long')
  const noCode=single&&isLocation&&!all[0].data.code
  const kindWord=all[0]?.kind==='location'?'locations':'items'
  async function saveCode(){
@@ -64,7 +64,7 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
     {which==='choose'&&<ul className="ml-6 divide-y divide-line" aria-label="Locations to print">{options.map(r=><li key={r.id}><label className="flex min-h-11 items-center gap-2.5 text-[14px]"><input type="checkbox" checked={picked.includes(r.id)} onChange={e=>setPicked(e.target.checked?[...picked,r.id]:picked.filter(i=>i!==r.id))}/>{r.data.name}<span className="font-mono text-[12px] text-muted">{r.data.code||'no code'}</span></label></li>)}</ul>}
    </div>:<label className="flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="radio" name="which" checked readOnly/>Items shown ({all.length})</label>}
    {left>0&&<p className="mt-2 text-[13px] text-muted">{pluralLocations(left)} Add codes in Catalogue → Locations.</p>}
-   {noBars>0&&<p className="mt-2 text-[13px] text-muted">{noBars} {kindWord==='items'?'items':'labels'} too long for a barcode will show the QR code and text only.</p>}
+   {noBars>0&&<p className="mt-2 text-[13px] text-muted">{noBars} {kindWord==='items'?'items':'labels'} {badChars?'with a value a barcode can’t print':'too long for a barcode'} will show the QR code and text only.</p>}
   </SheetSection>}
   {noCode&&<SheetSection label="Location code">
    <p className="text-[14px]">This location has no code yet.</p>
@@ -73,7 +73,7 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
     <button type="submit" className={buttonClass('outline','md','mt-3')} disabled={!/^[A-Za-z0-9-]{1,20}$/.test(code.trim())}>Save code</button>
    </form>:<p className="mt-1 text-[14px] text-muted">Ask an inventory manager to add a location code.</p>}
   </SheetSection>}
-  {single&&noBars>0&&<div className="px-5 pt-4"><Alert tone="info">This value is too long for a barcode, so the label shows the QR code and text only.</Alert></div>}
+  {single&&noBars>0&&<div className="px-5 pt-4"><Alert tone="info">{problems[0]==='characters'?'This value has characters a barcode can’t print, so':'This value is too long for a barcode, so'} the label shows the QR code and text only.</Alert></div>}
   <SheetSection label="Start at position" aside="Label 1 is top left">
    <div className="grid grid-cols-2 gap-2">{Array.from({length:10},(_,i)=>i+1).map(p=><button key={p} type="button" aria-pressed={start===p} onClick={()=>setStart(p)} className={cn('min-h-11 rounded-lg border px-3 font-mono text-[14px] font-semibold',start===p?'border-ink bg-ink text-white':'border-line bg-white hover:bg-paper')}>{p}</button>)}</div>
    <p className="mt-2 text-[13px] text-muted">Tap the first empty label on a part-used sheet.</p>

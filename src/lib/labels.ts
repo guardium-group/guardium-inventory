@@ -38,16 +38,27 @@ export function sheetLayout(start:number,count:number){
 export function labelPatterns(value:string):{qr:boolean[][];bars:string}{
  const {size,data}=QR.create(value,{errorCorrectionLevel:'M'}).modules,qr:boolean[][]=[]
  for(let y=0;y<size;y++)qr.push(Array.from({length:size},(_,x)=>!!data[y*size+x]))
- const o:any={};JsBarcode(o,value,{format:'CODE128'})
- return {qr,bars:o.encodings.map((e:any)=>e.data).join('')}
+ return {qr,bars:code128(value)}
+}
+/** Code 128 bars for printable ASCII only; '' for anything else, or anything JsBarcode will not encode (it throws, and mis-encodes characters like É). */
+function code128(value:string){
+ if(!/^[\x20-\x7E]+$/.test(value))return ''
+ try{const o:any={};JsBarcode(o,value,{format:'CODE128'});return o.encodings.map((e:any)=>e.data).join('') as string}catch{return ''}
 }
 const MM=25.4,LABEL_MM=LABEL.w*MM,CLEAR_MM=1.5
 /** Bar module width in mm: up to 0.5, narrowed so 10 modules plus 1.5 mm stay clear each side; null when under MIN_MODULE_MM. */
 export function barModuleMm(value:string):number|null{
- const m=Math.min(MAX_MODULE_MM,(LABEL_MM-2*CLEAR_MM)/(labelPatterns(value).bars.length+20))
+ const n=code128(value).length
+ if(!n)return null
+ const m=Math.min(MAX_MODULE_MM,(LABEL_MM-2*CLEAR_MM)/(n+20))
  return m<MIN_MODULE_MM?null:m
 }
 export const barsFit=(value:string)=>barModuleMm(value)!==null
+/** Why a value gets no bars: 'characters' Code 128 can't carry, 'long' for too wide, or null when bars fit. */
+export function barsProblem(value:string):'long'|'characters'|null{
+ if(!value||barsFit(value))return null
+ return code128(value)?'long':'characters'
+}
 export type Rect={x:number;y:number;w:number;h:number}
 /** Everything a label draws as rectangles, in inches on the page, for a label whose top-left is `origin`. */
 export function labelRects(value:string,origin:{x:number;y:number}):{qr:Rect[];bars:Rect[];rule:Rect}{

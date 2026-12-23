@@ -32,6 +32,10 @@ describe('labels pdf',()=>{
    expect(f.big.size).toBeGreaterThanOrEqual(21);expect(w).toBeLessThanOrEqual(LABEL.textW);expect(LABEL.textX+w).toBeLessThan(2.896)
   }
  })
+ it('builds a sheet whose value has characters Code 128 cannot carry',async()=>{
+  const pdf=await labelsPdf([c('M',undefined,'SHIRT–M')],{start:1,fonts:null})
+  expect(pdf.getNumberOfPages()).toBe(1)
+ })
  it('draws exactly labelRects at each slot',async()=>{
   const labels=[c('A-03',undefined,'A-03'),c('M',undefined,'RAD-0042')]
   await labelsPdf(labels,{start:1,fonts:null})

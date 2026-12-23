@@ -105,9 +105,9 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
    next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
   }
   if(kind==='item'){try{const b=JSON.parse(String(values.get('barcodes')||'[]'));next.barcodes=Array.isArray(b)?b:[]}catch{next.barcodes=[]}}
-  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),fits=long?await import('./lib/labels').then(m=>m.barsFit(long),()=>true):true
+  const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),problem=long?await import('./lib/labels').then(m=>{try{return m.barsProblem(long)}catch{return null}},()=>null):null
   const done=(editing?'Updated ':'Added ')+(next.name||next.tag||kind)+'.'
-  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),fits?done:'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.')){form.reset();onDone?.()}
+  if(await save(()=>api('records/'+kind,{id:editing?.id,data:next}),problem==='characters'?'Saved. "'+long+'" has characters a barcode can\'t print, so its labels will show the QR code and text only.':problem==='long'?'Saved. "'+long+'" is too long to print as a barcode, so its labels will show the QR code and text only.':done)){form.reset();onDone?.()}
  }
  return <form key={editing?.id||kind} onSubmit={submit}><div className="grid2">{editorFields[kind].map(k=>{
   const check=['requestable','serialized'].includes(k)
