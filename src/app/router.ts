@@ -25,6 +25,7 @@ export function useRoute(){
 export function navigate(section:string,params:Params={}){location.hash=href(section,params).slice(1)}
 /** Update filters or the open detail without adding a history entry. */
 export function replaceParams(section:string,params:Params){
+ if(parseRoute().section!==section)return // a late update from a screen the user has left must not pull them back
  const next=href(section,params)
  if(next===location.hash)return
  history.replaceState(history.state,'',next)
