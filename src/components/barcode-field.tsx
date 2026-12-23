@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Dialog} from 'radix-ui'
 import {buttonClass} from '../ui'
 import {Icon} from './icons'
@@ -44,6 +44,11 @@ export function ScanDialog({title,onRead,onClose}:{title:string;onRead:(r:ScanRe
 /** Manufacturer barcodes as pills with Add and Scan. The list rides along in a hidden `barcodes` field as JSON. */
 export function BarcodeField({defaultValue=[]}:{defaultValue?:string[]}){
  const [list,setList]=useState<string[]>(defaultValue),[text,setText]=useState(''),[note,setNote]=useState(''),[scanning,setScanning]=useState(false)
+ const boxRef=useRef<HTMLInputElement>(null)
+ // A code typed but not added is saved with the item; text that isn't a barcode blocks Save.
+ const typed=text.trim()?normaliseCode(text):undefined,pending=typed&&!list.includes(typed)&&list.length<10?typed:null
+ const saved=pending?[...list,pending]:list
+ useEffect(()=>{boxRef.current?.setCustomValidity(text.trim()&&(typed===null||(typed&&!list.includes(typed)&&list.length>=10))?'Tap Add to keep this barcode, or clear the box.':'')},[text,typed,list])
  function add(raw:string,format?:string){
   const code=normaliseCode(raw,format)
   if(code===null){setNote('Couldn’t read that code.');return}
@@ -53,10 +58,10 @@ export function BarcodeField({defaultValue=[]}:{defaultValue?:string[]}){
  }
  return <div className="my-2 sm:col-span-2" role="group" aria-labelledby="barcodes-label">
   <span id="barcodes-label" className="label">Manufacturer barcodes</span>
-  <input type="hidden" name="barcodes" value={JSON.stringify(list)}/>
-  {list.length>0&&<ul className="flex flex-wrap gap-1.5">{list.map(c=><li key={c} className="inline-flex min-h-11 items-center gap-1 rounded-full bg-paper py-1 pl-3 pr-1 font-mono text-[13px] ring-1 ring-line">{c}<button type="button" aria-label={'Remove '+c} className="inline-flex size-9 items-center justify-center rounded-full hover:bg-ink/5" onClick={()=>setList(list.filter(x=>x!==c))}><Icon name="x" className="size-4"/></button></li>)}</ul>}
+  <input type="hidden" name="barcodes" value={JSON.stringify(saved)}/>
+  {list.length>0&&<ul className="flex flex-wrap gap-1.5">{list.map(c=><li key={c} className="inline-flex min-h-11 items-center gap-1 rounded-full bg-paper py-1 pl-3 pr-1 font-mono text-[13px] ring-1 ring-line">{c}<button type="button" aria-label={'Remove '+c} className="inline-flex size-11 items-center justify-center rounded-full hover:bg-ink/5" onClick={()=>setList(list.filter(x=>x!==c))}><Icon name="x" className="size-4"/></button></li>)}</ul>}
   <div className="mt-2 flex gap-2">
-   <input aria-label="Add a barcode" placeholder="Add a barcode" inputMode="text" autoComplete="off" value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add(text)}}} className="min-w-0 flex-1"/>
+   <input ref={boxRef} aria-label="Add a barcode" placeholder="Add a barcode" inputMode="text" autoComplete="off" value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add(text)}}} className="min-w-0 flex-1"/>
    <button type="button" className={buttonClass('outline','md','shrink-0')} onClick={()=>add(text)}>Add</button>
    <button type="button" className={buttonClass('outline','md','shrink-0')} onClick={()=>setScanning(true)}><Icon name="scan"/>Scan</button>
   </div>

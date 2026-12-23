@@ -19,14 +19,14 @@ import {PrintLabels} from '../components/print-labels'
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
 export function Scan({params}:{params:URLSearchParams}){
- const {rows,stock,staff,notify,status,online,lastLoaded,refresh}=useWorkspace()
+ const {rows,stock,staff,notify,status,online,lastLoaded,failed,refresh}=useWorkspace()
  const code=params.get('code')||'',format=params.get('format')||'',linkId=params.get('link')||'',[camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[photoError,setPhotoError]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState<string|null>(null),[picking,setPicking]=useState(false),[checked,setChecked]=useState('')
  const asked=useRef('')
  const fileRef=useRef<HTMLInputElement>(null),typeRef=useRef<HTMLFormElement>(null)
  const result=code?resolveCode(code,rows):null
  const row=result&&result.kind!=='unknown'?result.row:null
  const canLink=can(staff,'inventory'),linkItem=linkId?rows.find(r=>r.kind==='item'&&r.id===linkId)??null:null
- const offline=!online||status==='offline'||status==='error',checking=!!code&&result?.kind==='unknown'&&(status==='loading'||(!offline&&checked!==code))
+ const offline=!online||status==='offline'||status==='error'||failed.includes('records'),checking=!!code&&result?.kind==='unknown'&&(status==='loading'||(!offline&&checked!==code))
  const close=()=>{setPicking(false);replaceParams('scan',linkId?{link:linkId}:{})}
  // Refresh once for an unknown code (another phone may have just linked it) before saying so.
  useEffect(()=>{
@@ -92,7 +92,7 @@ export function Scan({params}:{params:URLSearchParams}){
   {row?.kind==='location'&&<LocationPanel location={row} onClose={close} footer={<>{printButton(row)}<a className={buttonClass('outline')} href={href('catalogue',{location:row.id})}>View in catalogue</a></>}/>}
   {row?.kind==='asset'&&<AssetPanel asset={row} onClose={close} footer={printButton(row)}/>}
   {printing&&<PrintLabels rows={[printing]} onClose={()=>setPrinting(null)}/>}
-  {result?.kind==='unknown'&&!picking&&<Sheet open onOpenChange={o=>{if(!o)close()}} title={checking?'Checking this code…':offline?"Couldn't check this code":'Not recognised'} chip={codeChip(code,format)} subtitle={checking?undefined:offline?<>{status==='error'?'The records didn’t load.':"You're offline."}{lastLoaded?<> It isn't in the data loaded at {formatTime(lastLoaded)}.</>:null}</>:<>{canLink?'No item, location or asset uses this code yet. Checked again with the latest data.':'No item or location uses this code yet.'}</>}
+  {result?.kind==='unknown'&&!picking&&<Sheet open onOpenChange={o=>{if(!o)close()}} title={checking?'Checking this code…':offline?"Couldn't check this code":'Not recognised'} chip={codeChip(code,format)} subtitle={checking?undefined:offline?<>{status==='error'||failed.includes('records')?'The records didn’t load.':"You're offline."}{lastLoaded?<> It isn't in the data loaded at {formatTime(lastLoaded)}.</>:null}</>:<>{canLink?'No item, location or asset uses this code yet. Checked again with the latest data.':'No item or location uses this code yet.'}</>}
    footer={checking?undefined:offline?<><button type="button" className={buttonClass('outline')} onClick={typeInstead}>Type it instead</button><button type="button" className={buttonClass('primary')} onClick={close}>Scan again</button></>:canLink?undefined:<button type="button" className={buttonClass('outline','md','w-full')} onClick={close}>Scan again</button>}>
    {checking?<p className="px-5 py-4 text-[14px] text-muted" role="status">Looking it up in the latest records.</p>:offline?<p className="px-5 py-4 text-[14px] text-muted">Type the code again when you’re back online, or scan another label.</p>:canLink?<div className="px-5 py-4">
     <Alert tone="info">If this is the manufacturer's barcode on a product you stock, link it once and every phone will recognize it from then on.</Alert>

@@ -18,10 +18,14 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
  const [state,setState]=useState<ScanState>('starting'),[torch,setTorch]=useState<boolean|null>(null),[problem,setProblem]=useState(''),[flash,setFlash]=useState(false),[announce,setAnnounce]=useState('')
  const repeatRef=useRef(createRepeatFilter()),lastCode=useRef<string|null>(null),wasPaused=useRef(false)
  const flashTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
+ // The camera starts the first time the scanner isn't paused, so a page opened on a result never turns it on behind the panel.
+ const [armed,setArmed]=useState(!paused)
+ useEffect(()=>{if(!paused)setArmed(true)},[paused])
  useEffect(()=>{latest.current.onState?.(state)},[state])
  // A label still in view when its result is closed counts as just seen, so it reads again only after 1.1 s out of view.
  useEffect(()=>{if(wasPaused.current&&!paused&&lastCode.current)repeatRef.current.accept(lastCode.current);wasPaused.current=!!paused},[paused])
  useEffect(()=>{
+  if(!armed)return
   let cancelled=false,timer:ReturnType<typeof setInterval>|undefined,stream:MediaStream|undefined,busy=false
   const repeat=repeatRef.current
   const stop=()=>{stream?.getTracks().forEach(t=>t.stop());track.current=null}
@@ -59,7 +63,7 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
   }
   void start()
   return()=>{cancelled=true;clearInterval(timer);clearTimeout(flashTimer.current);stop()}
- },[])
+ },[armed])
  const [torchOn,setTorchOn]=useState(false)
  async function toggleTorch(){
   const next=!torchOn
@@ -69,7 +73,7 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
  return <div className="relative aspect-[3/4] max-h-[70dvh] w-full overflow-hidden rounded-2xl bg-night sm:aspect-[4/3]">
   <video ref={video} playsInline muted autoPlay aria-label="Camera view" className="absolute inset-0 size-full object-cover"/>
   <div className={cn('pointer-events-none absolute inset-[14%] rounded-2xl border-[3px] transition-colors',flash?'border-green-400 bg-green-400/10':'border-white/80')} aria-hidden="true"/>
-  {state==='starting'&&<p className="absolute inset-x-0 top-3 text-center text-[13px] font-semibold text-white">Starting the camera…</p>}
+  {state==='starting'&&armed&&<p className="absolute inset-x-0 top-3 text-center text-[13px] font-semibold text-white">Starting the camera…</p>}
   {state==='live'&&!problem&&<p className="pointer-events-none absolute inset-x-0 top-3 text-center"><span className="rounded-full bg-night/70 px-3 py-1.5 text-[13px] font-semibold text-white">Point at a barcode or QR code</span></p>}
   {problem&&<p className="absolute inset-x-3 bottom-3 rounded-lg bg-red-600 px-3 py-2 text-center text-[13.5px] font-semibold text-white">{problem}</p>}
   {torch&&<button type="button" aria-pressed={torchOn} onClick={()=>void toggleTorch()} className={buttonClass(torchOn?'primary':'outline','md','absolute right-3 top-3')}>Torch</button>}

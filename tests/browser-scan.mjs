@@ -257,6 +257,54 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+ // B1: opening a record from Activity does not start the camera; closing the panel does.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},c=>c.addInitScript(()=>{window.__gum=0;const d=navigator.mediaDevices,g=d.getUserMedia.bind(d);d.getUserMedia=(...a)=>{window.__gum++;return g(...a)}}))
+   await page.goto(demo.url+'/#/scan?code='+ids.bin2);await page.reload()
+   await sheet(page).getByText('Bin 2').first().waitFor({timeout:20000})
+   await page.waitForTimeout(800)
+   assert.equal(await page.evaluate(()=>window.__gum),0,'no camera while the panel shows')
+   await page.keyboard.press('Escape');await sheet(page).waitFor({state:'detached'})
+   await page.waitForFunction(()=>window.__gum===1,null,{timeout:10000})
+   console.log('✓ opening a record does not start the camera; closing it does')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // B2: a failed re-check says it could not check, with no Link.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'issuer')
+   await page.getByLabel('Code').waitFor()
+   await page.route('**/api/staff/records',r=>r.abort())
+   await page.goto(demo.url+'/#/scan?code=NOPE-9')
+   const d=sheet(page)
+   await d.getByRole('heading',{name:"Couldn't check this code"}).waitFor({timeout:20000})
+   assert.equal(await d.getByRole('button',{name:'Link to an item'}).count(),0,'no Link when the re-check failed')
+   assert.equal(await page.getByText('Checked again').count(),0)
+   console.log('✓ a failed re-check is reported, not called "checked again"')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // B11: a network failure while linking says so in words.
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'issuer')
+   await page.getByLabel('Code').fill('9999999999994');await page.getByLabel('Code').press('Enter')
+   const d=sheet(page)
+   await d.getByRole('button',{name:'Link to an item'}).click()
+   await d.getByRole('searchbox').fill('shirt')
+   await d.getByRole('button',{name:/Black long-sleeve shirt · L/}).click()
+   await page.route('**/api/staff/items/*/barcodes',r=>r.abort())
+   await page.getByRole('dialog',{name:'Link this barcode?'}).getByRole('button',{name:'Link barcode'}).click()
+   await page.getByText("No signal. The barcode wasn't linked. Try again when you're back online.").waitFor()
+   console.log('✓ link failing offline shows a plain message')
+   await context.close()
+  }finally{await browser.close()}
+ }
  // Without inventory: search instead.
  {
   const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
@@ -312,6 +360,8 @@ try{
    const form=sheet(page),barcodes=()=>demo.state.records.find(r=>r.id===ids.sku['UNI-LSS-M']).data.barcodes
    await form.getByText('Up to 10. Each barcode can belong to one item only.').waitFor()
    await form.getByRole('button',{name:'Remove 4006381333931'}).waitFor()
+   const rm=await form.getByRole('button',{name:'Remove 4006381333931'}).boundingBox()
+   assert.ok(rm.width>=44&&rm.height>=44,'Remove is at least 44 px even with a mouse: '+rm.width+'×'+rm.height)
    await form.getByLabel('Add a barcode').fill('036000291452')
    await form.getByRole('button',{name:'Add',exact:true}).click()
    await form.getByRole('button',{name:'Remove 0036000291452'}).waitFor()
@@ -332,6 +382,19 @@ try{
    await sheet(page).waitFor({state:'detached'})
    assert.deepEqual(barcodes()??[],[],'an empty list is sent and clears the barcodes')
    console.log('✓ remove a barcode in the item form')
+   // B3: a typed barcode that was not added is saved with the item; text that is not a barcode blocks Save.
+   await page.goto(demo.url+'/#/catalogue?edit='+ids.sku['UNI-LSS-M'])
+   const box=sheet(page).getByLabel('Add a barcode')
+   await box.fill('\u0001');await sheet(page).getByRole('button',{name:'Save changes'}).click()
+   assert.equal(await box.evaluate(el=>el.validationMessage),'Tap Add to keep this barcode, or clear the box.','text that is not a barcode blocks Save')
+   assert.deepEqual(barcodes()??[],[],'nothing saved')
+   await box.fill('036000291452')
+   await sheet(page).getByRole('button',{name:'Save changes'}).click()
+   await sheet(page).waitFor({state:'detached'})
+   await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-M'])
+   await sheet(page).getByText('0036000291452').waitFor()
+   assert.deepEqual(barcodes(),['0036000291452'],'the typed barcode was saved without tapping Add')
+   console.log('✓ a typed barcode is kept on Save')
    // Location codes.
    await page.goto(demo.url+'/#/catalogue?tab=location')
    await page.getByRole('button',{name:'Add',exact:true}).click()
@@ -348,6 +411,18 @@ try{
    await page.getByText('Added Shelf D.').waitFor()
    assert.equal(demo.state.records.find(r=>r.kind==='location'&&r.data.name==='Shelf D').data.code,'C-01')
    console.log('✓ new locations need a code; c-01 saves as C-01')
+   // B8: the Locations list shows each code, or "no code".
+   const rowFor=n=>page.locator('main li').filter({hasText:n}).first()
+   await rowFor('Shelf B').getByText('SH-B',{exact:true}).waitFor()
+   await rowFor('Shelf C').getByText('no code',{exact:true}).waitFor()
+   // B6: the audit of a new location holds the normalised code, not the raw input.
+   // The form upper-cases as you type, so post a lower-case code straight to the API.
+   const asked=page.waitForRequest(r=>r.url().includes('/api/staff/')&&!!r.headers().authorization);await page.reload()
+   const auth=(await asked).headers().authorization
+   const status=await page.evaluate(async auth=>(await fetch('/api/staff/records/location',{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},body:JSON.stringify({data:{name:'Shelf E',type:'shelf',code:'e-05'}})})).status,auth)
+   assert.equal(status,200)
+   const created=JSON.stringify(demo.state.audit.find(a=>a.action==='location.save'&&a.details.created&&JSON.stringify(a.details).toLowerCase().includes('e-05')).details)
+   assert.ok(created.includes('E-05')&&!created.includes('e-05'),'the audit shows E-05: '+created)
    await page.getByRole('button',{name:'Edit Shelf C'}).click()
    assert.equal(await page.getByLabel('Location code').evaluate(el=>el.required),false,'optional when editing')
    await page.getByText('Asked for when you print a label. Letters, numbers and dashes, up to 20.').waitFor()
