@@ -276,7 +276,7 @@ try{
  {
   const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
   try{
-   const {context,page}=await open(browser,'/#/scan',{},undefined,'issuer')
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'manager')
    await page.getByLabel('Code').waitFor()
    await page.route('**/api/staff/records',r=>r.abort())
    await page.goto(demo.url+'/#/scan?code=NOPE-9')
@@ -284,7 +284,13 @@ try{
    await d.getByRole('heading',{name:"Couldn't check this code"}).waitFor({timeout:20000})
    assert.equal(await d.getByRole('button',{name:'Link to an item'}).count(),0,'no Link when the re-check failed')
    assert.equal(await page.getByText('Checked again').count(),0)
-   console.log('✓ a failed re-check is reported, not called "checked again"')
+   // Signal back: the next unknown code is re-checked again, not stuck on the earlier failure.
+   await page.unroute('**/api/staff/records')
+   await page.keyboard.press('Escape');await d.waitFor({state:'detached'})
+   await page.goto(demo.url+'/#/scan?code=NOPE-10')
+   await d.getByRole('heading',{name:'Not recognised'}).waitFor({timeout:20000})
+   await d.getByRole('button',{name:'Link to an item'}).waitFor()
+   console.log('✓ a failed re-check is reported, not called "checked again"; the next code is re-checked')
    await context.close()
   }finally{await browser.close()}
  }

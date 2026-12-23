@@ -26,12 +26,14 @@ export function Scan({params}:{params:URLSearchParams}){
  const result=code?resolveCode(code,rows):null
  const row=result&&result.kind!=='unknown'?result.row:null
  const canLink=can(staff,'inventory'),linkItem=linkId?rows.find(r=>r.kind==='item'&&r.id===linkId)??null:null
- const offline=!online||status==='offline'||status==='error'||failed.includes('records'),checking=!!code&&result?.kind==='unknown'&&(status==='loading'||(!offline&&checked!==code))
+ // cantTry: no signal, so no re-check is attempted. After an attempt, a failed records load decides what to show.
+ const cantTry=!online||status==='offline',failedCheck=!!code&&checked===code&&(status==='error'||failed.includes('records')),offline=cantTry||failedCheck
+ const checking=!!code&&result?.kind==='unknown'&&(status==='loading'||(!cantTry&&checked!==code))
  const close=()=>{setPicking(false);replaceParams('scan',linkId?{link:linkId}:{})}
  // Refresh once for an unknown code (another phone may have just linked it) before saying so.
  useEffect(()=>{
   if(!code){asked.current='';setChecked('');return}
-  if(result?.kind!=='unknown'||status==='loading'||offline||asked.current===code)return
+  if(result?.kind!=='unknown'||status==='loading'||cantTry||asked.current===code)return
   asked.current=code;void refresh().catch(()=>{}).finally(()=>setChecked(code))
  })
  function got(c:string,fmt?:string){
