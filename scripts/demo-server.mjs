@@ -40,7 +40,30 @@ const describeChange = (kind, before, after) => {
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
 
-class Fault extends Error { constructor(message, status = 400) { super(message); this.status = status } }
+class Fault extends Error { constructor(message, status = 400, extra = {}) { super(message); this.status = status; this.extra = extra } }
+// JS copy of src/lib/scan/codes.ts (types removed).
+const lengths = { ean_13: 13, ean_8: 8, upc_a: 12, upc_e: 8 }
+const digits = /^\d+$/
+function checkDigit(body) { let s = 0; for (let i = 0; i < body.length; i++) { const n = body.charCodeAt(body.length - 1 - i) - 48; s += i % 2 === 0 ? n * 3 : n } return (10 - s % 10) % 10 }
+const validCode = (code) => checkDigit(code.slice(0, -1)) === Number(code.at(-1))
+function expandUpcE(e) {
+  const [d1, d2, d3, d4, d5, d6] = e.slice(1, 7)
+  const body = d6 <= '2' ? d1 + d2 + d6 + '0000' + d3 + d4 + d5 : d6 === '3' ? d1 + d2 + d3 + '00000' + d4 + d5 : d6 === '4' ? d1 + d2 + d3 + d4 + '00000' + d5 : d1 + d2 + d3 + d4 + d5 + '0000' + d6
+  return e[0] + body + e[7]
+}
+function normaliseCode(raw, format) {
+  const v = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  if (!v) return null
+  if (format && format in lengths) {
+    if (!digits.test(v) || v.length !== lengths[format]) return null
+    if (format === 'upc_e') { if (v[0] !== '0' && v[0] !== '1') return null; const a = expandUpcE(v); return validCode(a) ? '0' + a : null }
+    if (!validCode(v)) return null
+    return format === 'upc_a' ? '0' + v : v
+  }
+  if (digits.test(v) && (v.length === 12 || v.length === 13) && validCode(v)) return v.length === 12 ? '0' + v : v
+  return v.toUpperCase()
+}
+const isLocationCode = (v) => /^[A-Z0-9-]{1,20}$/.test(v)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const bad = (path, msg = 'Invalid input') => { throw new Fault(`${path}: ${msg}`, 400) }
 const v = {
@@ -59,9 +82,9 @@ const v = {
 }
 const line = (x, p) => { v.obj(x, p); return { item: v.uuid(x.item, p + '.item'), quantity: v.int(x.quantity, p + '.quantity', 1, 1000000) } }
 const schemas = {
-  item: (b) => ({ name: v.short(b.name, 'name'), sku: v.short(b.sku, 'sku'), size: v.blank(b.size, 'size'), manufacturer: v.blank(b.manufacturer, 'manufacturer'), category: v.oneOf(b.category, 'category', ['uniform', 'office', 'it', 'site']), threshold: v.int(b.threshold, 'threshold', 0), requestable: v.bool(b.requestable, 'requestable'), serialized: b.serialized === undefined ? false : v.bool(b.serialized, 'serialized') }),
+  item: (b) => ({ name: v.short(b.name, 'name'), sku: v.short(b.sku, 'sku'), size: v.blank(b.size, 'size'), manufacturer: v.blank(b.manufacturer, 'manufacturer'), category: v.oneOf(b.category, 'category', ['uniform', 'office', 'it', 'site']), threshold: v.int(b.threshold, 'threshold', 0), requestable: v.bool(b.requestable, 'requestable'), serialized: b.serialized === undefined ? false : v.bool(b.serialized, 'serialized'), ...(b.barcodes !== undefined && { barcodes: v.arr(b.barcodes, 'barcodes', 0, 10).map((x, i) => (typeof x === 'string' && x.length <= 250 ? x : bad(`barcodes.${i}`, 'Invalid string: at most 250 characters'))) }) }),
   manufacturer: (b) => ({ name: v.short(b.name, 'name') }),
-  location: (b) => ({ name: v.short(b.name, 'name'), type: v.oneOf(b.type, 'type', ['room', 'shelf', 'bin']) }),
+  location: (b) => ({ name: v.short(b.name, 'name'), type: v.oneOf(b.type, 'type', ['room', 'shelf', 'bin']), ...(b.code !== undefined && { code: typeof b.code === 'string' && b.code.length <= 40 ? b.code : bad('code', 'Invalid string: at most 40 characters') }) }),
   reason: (b) => ({ name: v.short(b.name, 'name') }),
   employee: (b) => ({ name: v.short(b.name, 'name'), phone: v.blank(b.phone, 'phone'), number: v.blank(b.number, 'number'), group: v.blank(b.group, 'group'), ended: v.date(b.ended, 'ended') }),
   site: (b) => ({ name: v.short(b.name, 'name'), checklist: v.arr(b.checklist, 'checklist', 1, 100).map((x, i) => v.short(x, `checklist.${i}`)) }),
@@ -261,22 +284,54 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     const b = v.obj(body, 'body')
     const rid = v.opt(v.uuid)(b.id, 'id')
     const data = schemas[kind](v.obj(b.data, 'data'))
-    let previous = null
+    let barcodes, code
+    if (kind === 'item' && data.barcodes !== undefined) {
+      const seen = new Set()
+      for (const raw of data.barcodes) { const n = normaliseCode(raw); if (!n) throw new Fault(`Barcode "${raw}" isn't valid`); seen.add(n) }
+      if (seen.size > 10) throw new Fault('An item can have at most 10 barcodes')
+      barcodes = [...seen]
+    }
+    if (kind === 'location') {
+      if (data.code !== undefined) { code = normaliseCode(data.code) ?? ''; if (code && !isLocationCode(code)) throw new Fault('Location codes use 1–20 letters, numbers or dashes') }
+      if (!rid && !code) throw new Fault('Add a location code')
+    }
+    // Edits keep a stored value when the key is missing: older app copies send records without it.
+    const finish = (old) => {
+      const out = { ...data }; delete out.barcodes; delete out.code
+      const bc = barcodes ?? old?.barcodes, cd = code ?? old?.code
+      if (kind === 'item' && bc?.length) out.barcodes = bc
+      if (kind === 'location' && cd) out.code = cd
+      return out
+    }
+    const codesOf = (k, d) => {
+      const out = new Set(), put = (x) => { const n = typeof x === 'string' ? normaliseCode(x) : null; if (n) out.add(n) }
+      if (k === 'item') { put(d?.sku); if (Array.isArray(d?.barcodes)) d.barcodes.forEach(put) }
+      if (k === 'location') put(d?.code)
+      if (k === 'asset') put(d?.tag)
+      return out
+    }
+    const assertFree = (self, values) => {
+      for (const val of values) for (const r of state.records) if (['item', 'location', 'asset'].includes(r.kind) && r.id !== self && codesOf(r.kind, r.data).has(val)) { const label = recordLabel(r); throw new Fault(`${val} is already used by ${label}`, 409, { owner: { kind: r.kind, id: r.id, label } }) }
+    }
+    let previous = null, saved = null
     const id = tx(() => {
       if (kind === 'terms') { for (const r of state.records) if (r.kind === 'terms' && r.closed_at === null) r.closed_at = nowIso() }
       if (kind === 'order') { find(data.supplier, 'supplier'); for (const l of data.lines) find(l.item, 'item') }
       if (kind === 'asset') { if (!find(data.item, 'item').data.serialized) throw new Fault('Select a SKU configured for individual asset tracking') }
-      if (!rid) return add(kind, kind === 'order' ? { ...data, status: 'open' } : data)
+      if (!rid) { const next = finish(); assertFree(null, [...codesOf(kind, next)]); return add(kind, kind === 'order' ? { ...data, status: 'open' } : next) }
       if (['terms', 'asset', 'order'].includes(kind)) throw new Fault('This record cannot be edited directly')
       const cur = find(rid, kind)
       if (kind === 'item' && Boolean(cur.data.serialized) !== data.serialized) {
         if (state.stock.some((x) => x.item === rid) || state.records.some((r) => r.kind === 'asset' && r.data.item === rid)) throw new Fault('Create a separate SKU to change tracking after stock or asset records exist', 409)
       }
       previous = cur.data
-      cur.data = kind === 'asset' ? data : data; cur.updated_at = nowIso()
+      const next = finish(cur.data), before = codesOf(kind, cur.data)
+      assertFree(rid, [...codesOf(kind, next)].filter((x) => !before.has(x)))
+      cur.data = next; cur.updated_at = nowIso()
+      saved = next
       return rid
     })
-    audit(s, kind + '.save', id, { created: !rid, changes: describeChange(kind, previous, data) })
+    audit(s, kind + '.save', id, { created: !rid, changes: describeChange(kind, previous, saved ?? data) })
     return { id }
   })
   staffRoute('POST', '/api/staff/requests/:id', ({ params, body }, s) => {
@@ -672,7 +727,7 @@ location.replace('/');</script>`
       res.writeHead(200, { ...headers, 'Content-Type': types[ext] || 'application/octet-stream' })
       res.end(await readFile(file))
     } catch (e) {
-      if (e instanceof Fault) return send(res, e.status, { error: e.message })
+      if (e instanceof Fault) return send(res, e.status, { error: e.message, ...e.extra })
       console.error(e)
       send(res, 500, { error: 'Operation could not be completed' })
     }

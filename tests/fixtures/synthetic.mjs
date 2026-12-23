@@ -79,11 +79,11 @@ export function buildDataset() {
   const st = (item, location, available, inspection = 0) => stock.push({ item, location, available, inspection })
 
   // Reference data
-  rec(ids.mainRoom, 'location', { name: 'Main room', type: 'room' }, 90)
-  rec(ids.shelfB, 'location', { name: 'Shelf B', type: 'shelf' }, 90)
+  rec(ids.mainRoom, 'location', { name: 'Main room', type: 'room', code: 'RM-1' }, 90)
+  rec(ids.shelfB, 'location', { name: 'Shelf B', type: 'shelf', code: 'SH-B' }, 90)
   rec(ids.shelfC, 'location', { name: 'Shelf C', type: 'shelf' }, 90)
-  rec(ids.bin2, 'location', { name: 'Bin 2', type: 'bin' }, 90)
-  rec(ids.bin4, 'location', { name: 'Bin 4', type: 'bin' }, 90)
+  rec(ids.bin2, 'location', { name: 'Bin 2', type: 'bin', code: 'B-02' }, 90)
+  rec(ids.bin4, 'location', { name: 'Bin 4', type: 'bin', code: 'B-04' }, 90)
   rec(ids.northGate, 'site', { name: 'North Gate', checklist: ['Radio', 'Duty belt', 'First-aid kit', 'Flashlight', 'Visitor log'] }, 80)
   rec(ids.riverside, 'site', { name: 'Riverside Plaza', checklist: ['Radio', 'Key cabinet', 'Fire panel log', 'Flashlight'] }, 80)
   rec(ids.manufacturerStormtech, 'manufacturer', { name: 'Stormtech' }, 90)
@@ -106,7 +106,7 @@ export function buildDataset() {
   for (const f of families) {
     SIZES.forEach((s, si) => {
       const code = `UNI-${f.code}-${s}`
-      item(sku[code], { name: f.name, sku: code, size: s, manufacturer: f.manufacturer, category: 'uniform', threshold: f.threshold })
+      item(sku[code], { name: f.name, sku: code, size: s, manufacturer: f.manufacturer, category: 'uniform', threshold: f.threshold, ...(code === 'UNI-LSS-M' && { barcodes: ['4006381333931'] }) })
       for (const [loc, a, i] of override[code] || [[ids.mainRoom, f.stock[si]]]) st(sku[code], loc, a, i || 0)
     })
   }

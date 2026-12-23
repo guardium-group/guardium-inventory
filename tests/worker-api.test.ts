@@ -634,6 +634,80 @@ describe('activity endpoint',()=>{
  })
 })
 
+describe('barcodes, location codes and one owner per code',()=>{
+ const tag=crypto.randomUUID().slice(0,6).toUpperCase()
+ const itemBody=(sku:string,extra:Record<string,unknown>={})=>({name:'Coded '+sku,sku,size:'',manufacturer:'',category:'office',threshold:1,requestable:false,serialized:false,...extra})
+ const save=(kind:string,data:Record<string,unknown>,rid?:string)=>api('staff/records/'+kind,{as:S.manager,body:{...(rid?{id:rid}:{}),data}})
+ const stored=async(rid:string)=>(await api('staff/records',{as:S.manager})).body.find((r:any)=>r.id===rid).data
+ const newItem=async(sku:string,extra:Record<string,unknown>={})=>(await save('item',itemBody(sku,extra))).body.id as string
+ const newLoc=async(code:string)=>(await save('location',{name:'Loc '+code,type:'bin',code})).body.id as string
+ test('codes are saved in normalised form',async()=>{
+  const loc=await save('location',{name:'Aisle',type:'shelf',code:`a-03${tag} `})
+  expect(loc.status).toBe(200)
+  expect((await stored(loc.body.id)).code).toBe(`A-03${tag}`)
+  const it=await newItem('NORM-'+tag)
+  expect((await save('item',itemBody('NORM-'+tag,{barcodes:['036000291452','0036000291452']}),it)).status).toBe(200)
+  expect((await stored(it)).barcodes).toEqual(['0036000291452'])
+ })
+ test('a new location needs a valid code',async()=>{
+  const none=await save('location',{name:'No code',type:'bin'})
+  expect(none.status).toBe(400);expect(none.body.error).toBe('Add a location code')
+  expect((await save('location',{name:'Blank',type:'bin',code:'  '})).body.error).toBe('Add a location code')
+  const bad=await save('location',{name:'Bad code',type:'bin',code:'A_03'})
+  expect(bad.status).toBe(400);expect(bad.body.error).toBe('Location codes use 1–20 letters, numbers or dashes')
+ })
+ test('an edit that leaves a key out keeps it; an empty value clears it',async()=>{
+  const it=await newItem('KEEP-'+tag,{barcodes:['KB'+tag]})
+  expect((await save('item',itemBody('KEEP-'+tag,{threshold:5}),it)).status).toBe(200)
+  expect((await stored(it)).barcodes).toEqual(['KB'+tag])
+  expect((await save('item',itemBody('KEEP-'+tag,{barcodes:[]}),it)).status).toBe(200)
+  expect(await stored(it)).not.toHaveProperty('barcodes')
+  const loc=await newLoc('KP'+tag)
+  expect((await save('location',{name:'Renamed',type:'bin'},loc)).status).toBe(200)
+  expect(await stored(loc)).toMatchObject({name:'Renamed',code:'KP'+tag})
+ })
+ test('a save that leaves the keys out logs no barcode or code change',async()=>{
+  const it=await newItem('QUIET-'+tag,{barcodes:['QB'+tag]})
+  await save('item',itemBody('QUIET-'+tag,{threshold:7}),it)
+  const rows=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.save' order by id",[it])
+  expect(rows.at(-1)!.details.changes).toEqual([{field:'threshold',before:1,after:7}])
+ })
+ test('one owner across SKUs, barcodes, location codes and asset tags',async()=>{
+  const a=await newItem('OWN-A-'+tag,{barcodes:['BC'+tag]})
+  const dup=await save('item',itemBody('BC'+tag))
+  expect(dup.status).toBe(409)
+  expect(dup.body).toEqual({error:`BC${tag} is already used by Coded OWN-A-${tag}`,owner:{kind:'item',id:a,label:'Coded OWN-A-'+tag}})
+  const lowerSku=await save('location',{name:'Clash',type:'bin',code:`own-a-${tag}`.toLowerCase()})
+  expect(lowerSku.status).toBe(409);expect(lowerSku.body.owner).toMatchObject({kind:'item',id:a})
+  const loc=await newLoc('TG'+tag)
+  const serial=await newItem('SER-'+tag,{serialized:true})
+  const asset=await save('asset',{tag:'tg'+tag,item:serial,serial:''})
+  expect(asset.status).toBe(409)
+  expect(asset.body.owner).toEqual({kind:'location',id:loc,label:`Loc TG${tag} (TG${tag})`})
+  const other=await newItem('OWN-B-'+tag)
+  const taken=await save('item',itemBody('OWN-B-'+tag,{barcodes:['BC'+tag]}),other)
+  expect(taken.status).toBe(409);expect(taken.body.owner.id).toBe(a)
+ })
+ test('existing clashes do not block unrelated edits',async()=>{
+  const x=await newItem('CL-X-'+tag),y=await newItem('CL-Y-'+tag)
+  for(const rid of [x,y])await q("update inventory.records set data=data||$2::jsonb where id=$1",[rid,JSON.stringify({barcodes:['CLASH'+tag]})])
+  expect((await save('item',itemBody('CL-X-'+tag,{threshold:9}),x)).status).toBe(200)
+ })
+ test('the log records a barcode change',async()=>{
+  const it=await newItem('LOG-'+tag,{barcodes:['L1'+tag]})
+  await expectLogged('POST /api/staff/records/:kind',()=>save('item',itemBody('LOG-'+tag,{barcodes:['L2'+tag]}),it),{action:'item.save',actor:S.manager,record:it})
+  const rows=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.save' order by id",[it])
+  expect(rows.at(-1)!.details.changes).toEqual([{field:'barcodes',added:['L2'+tag],removed:['L1'+tag]}])
+ })
+ test('an item holds at most 10 barcodes',async()=>{
+  const res=await save('item',itemBody('LIM-'+tag,{barcodes:Array.from({length:11},(_,i)=>`LB${i}${tag}`)}))
+  expect(res.status).toBe(400)
+  const dups=await save('item',itemBody('LIM2-'+tag,{barcodes:Array.from({length:9},(_,i)=>`LC${i}${tag}`).concat(['LC0'+tag.toLowerCase()])}))
+  expect(dups.status).toBe(200)
+  expect((await stored(dups.body.id)).barcodes).toHaveLength(9)
+ })
+})
+
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.

@@ -4,11 +4,11 @@ export type RecordRow={id:string;kind:string;data:Record<string,any>;created_at:
 export type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
 export type Stock={item:string;location:string;available:number;inspection:number}
 /** An API refusal: the server's message, HTTP status and (for sign-in steps) a machine-readable code. */
-export class ApiError extends Error {constructor(message:string,readonly status:number,readonly code?:string){super(message)}}
+export class ApiError extends Error {constructor(message:string,readonly status:number,readonly code?:string,readonly owner?:{kind:string;id:string;label:string}){super(message)}}
 export async function request<T>(url:string,body?:unknown,token?:string):Promise<T>{
  const res=await fetch('/api/'+url,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)})
  const value=await res.json()
- if(!res.ok)throw new ApiError(value.error||'Request failed',res.status,value.code)
+ if(!res.ok)throw new ApiError(value.error||'Request failed',res.status,value.code,value.owner)
  return value
 }
 export function authClient(config:Config){return config.url&&config.key?createClient(config.url,config.key):null}
