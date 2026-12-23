@@ -19,7 +19,7 @@ export function PrintLabels({rows,choose,onClose}:{rows:RecordRow[];choose?:Reco
  const [which,setWhich]=useState<'all'|'choose'>('all'),[picked,setPicked]=useState<string[]>([]),[start,setStart]=useState(1),[busy,setBusy]=useState(false),[code,setCode]=useState('')
  useEffect(()=>{
   import('../lib/labels').then(setLib,()=>setFailed(true))
-  void import('../lib/labels-pdf').catch(()=>{})// warm the chunk so a download still works if signal drops
+  void import('../lib/labels-pdf').then(m=>m.loadLabelFonts()).catch(()=>{})// warm the chunk and the three fonts so a download still prints in them if signal drops
  },[])
  // Records are re-read from the workspace so a location code saved here shows up at once.
  const fresh=(list:RecordRow[])=>list.map(r=>live.find(x=>x.id===r.id)??r)
