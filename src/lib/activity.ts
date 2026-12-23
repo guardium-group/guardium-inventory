@@ -50,7 +50,7 @@ export function recordLabel(kind:string|null,id:string,data:Record<string,unknow
 }
 
 const stockLabels:Record<string,string>={receive:'Received stock',issue:'Issued stock',return:'Returned stock',transfer:'Moved stock',increase:'Increased stock',decrease:'Decreased stock',clear:'Cleared inspection',discard:'Discarded stock',consume:'Used stock',lost:'Marked lost',damaged:'Marked damaged'}
-const otherLabels:Record<string,string>={'item.barcode_add':'Linked a barcode','labels.printed':'Printed labels','staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees'}
+const otherLabels:Record<string,string>={'item.barcode_add':'Linked a barcode','labels.printed':'Printed labels','staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees','count.post':'Counted stock'}
 const exportLabels:Record<string,string>={employee:'employees',movement:'movements',audit:'activity',request:'requests',check:'site checks',gps:'locations'}
 /** Readable name for an audit action. Unknown actions read as the raw action. */
 export function actionLabel(action:string,details:unknown):string{
@@ -111,6 +111,18 @@ export type HistoryLine<M,E>={kind:'movement';at:string;key:string;movement:M}|{
 export function mergeHistory<M extends {id:string;created_at:string},E extends {id:string;at:string}>(movements:M[],entries:E[],limit:number):HistoryLine<M,E>[]{
  const lines:HistoryLine<M,E>[]=[...movements.map((movement):HistoryLine<M,E>=>({kind:'movement',at:movement.created_at,key:'m'+movement.id,movement})),...entries.map((entry):HistoryLine<M,E>=>({kind:'change',at:entry.at,key:'a'+entry.id,entry}))]
  return lines.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,limit)
+}
+
+/** "2 increases · 1 decrease · 1 unchanged" for a posted count. Empty when the numbers are missing. */
+export function countSummary(details:unknown):string{
+ const d=(details&&typeof details==='object'?details:{}) as Record<string,unknown>,{increases:i,decreases:x,unchanged:u}=d
+ if(typeof i!=='number'||typeof x!=='number'||typeof u!=='number')return ''
+ return [i?`${i} ${i===1?'increase':'increases'}`:'',x?`${x} ${x===1?'decrease':'decreases'}`:'',u?`${u} unchanged`:''].filter(Boolean).join(' · ')||'No changes'
+}
+/** "Counted in B-02: 10 → 11" for a movement made by a count, or null when it has no before/counted figures. */
+export function countLine(details:unknown,target:string):string|null{
+ const d=(details&&typeof details==='object'?details:{}) as Record<string,unknown>
+ return typeof d.before==='number'&&typeof d.counted==='number'?`Counted ${target}: ${d.before} → ${d.counted}`:null
 }
 
 /** What happened in a stock movement, in words. Only issues and returns name the employee. */

@@ -778,6 +778,127 @@ describe('label print log',()=>{
  })
 })
 
+describe('count batch (test point 12)',()=>{
+ const C={bin:id(3,1),p:id(3,2),r:id(3,3),t:id(3,4),radio:id(3,5),u:id(3,6)}
+ const auditRows=async()=>Number((await q('select count(*) n from inventory.audit'))[0].n)
+ const route='POST /api/staff/movements/batch'
+ const startedAt='2026-12-23T09:00:00-07:00'
+ const line=(item:string,counted:number,expected:number)=>({id:uuid(),item,counted,expected})
+ const count=(lines:ReturnType<typeof line>[],extra:Record<string,unknown>={})=>({id:uuid(),kind:'count',location:C.bin,startedAt,lines,...extra})
+ const stock=async(item:string)=>(await available(item,C.bin))?.available
+ const movementsFor=async(item:string)=>q<any>('select kind,quantity,details from inventory.movements where item=$1 and location=$2 order by created_at,id',[item,C.bin])
+ const total=async()=>Number((await q('select count(*) n from inventory.movements'))[0].n)
+ const audits=async()=>Number((await q("select count(*) n from inventory.audit where action='count.post'"))[0].n)
+ beforeAll(async()=>{
+  const rec=(rid:string,kind:string,data:unknown)=>q('insert into inventory.records(id,kind,data) values($1,$2,$3)',[rid,kind,JSON.stringify(data)])
+  await rec(C.bin,'location',{name:'Count bin',type:'bin',code:'CB-01'})
+  for(const [item,name] of [[C.p,'Count P'],[C.r,'Count R'],[C.t,'Count T']])await rec(item,'item',{name,sku:name.toUpperCase().replace(' ','-'),category:'site',threshold:0,requestable:false,serialized:false})
+  await rec(C.radio,'item',{name:'Count radio',sku:'COUNT-RADIO',category:'site',threshold:0,requestable:false,serialized:true})
+  await q('insert into inventory.stock values($1,$2,10,0)',[C.p,C.bin])
+  const res=await api('staff/movements',{as:S.issuer,body:{id:uuid(),kind:'increase',item:C.r,location:C.bin,quantity:3,reason:'Opening'}})
+  expect(res.status).toBe(200)
+ })
+ test('increases and decreases carry the reason and the details',async()=>{
+  const body=count([line(C.p,11,10),line(C.r,1,3),line(C.t,6,0)])
+  const auditsBefore=await auditRows()
+  const res=await expectLogged(route,()=>api('staff/movements/batch',{as:S.issuer,body}),{action:'count.post',actor:S.issuer,record:C.bin})
+  expect(await auditRows()).toBe(auditsBefore+1)
+  expect(res.body).toMatchObject({ok:true,unchanged:0})
+  expect(res.body.posted).toEqual([
+   {id:body.lines[0].id,item:C.p,kind:'increase',quantity:1,reason:'Opening count',before:10,counted:11},
+   {id:body.lines[1].id,item:C.r,kind:'decrease',quantity:2,reason:'Stock count',before:3,counted:1},
+   {id:body.lines[2].id,item:C.t,kind:'increase',quantity:6,reason:'Opening count',before:0,counted:6},
+  ])
+  expect([await stock(C.p),await stock(C.r),await stock(C.t)]).toEqual([11,1,6])
+  const [mp]=await movementsFor(C.p)
+  expect(mp).toMatchObject({kind:'increase',quantity:1,details:{reason:'Opening count',before:10,counted:11,list:body.id}})
+  const mr=(await movementsFor(C.r)).find(m=>m.kind==='decrease')
+  expect(mr).toMatchObject({quantity:2,details:{reason:'Stock count',before:3,counted:1,list:body.id}})
+ })
+ test('posting the same list twice changes nothing',async()=>{
+  const body=count([line(C.p,12,11),line(C.t,7,6)])
+  const first=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(first.status).toBe(200)
+  const [m,a,stocks]=[await total(),await audits(),[await stock(C.p),await stock(C.t)]]
+  const again=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(again.status).toBe(200)
+  expect(again.body).toEqual({replayed:true,posted:first.body.posted,unchanged:0})
+  expect([await total(),await audits(),[await stock(C.p),await stock(C.t)]]).toEqual([m,a,stocks])
+ })
+ test('a replay with an upper-cased list id is still a replay',async()=>{
+  const p=(await stock(C.p))!
+  const body=count([line(C.p,p+1,p)])
+  const first=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(first.status).toBe(200)
+  const [m,a]=[await total(),await audits()]
+  const again=await api('staff/movements/batch',{as:S.issuer,body:{...body,id:body.id.toUpperCase()}})
+  expect(again.status).toBe(200)
+  expect(again.body).toEqual({replayed:true,posted:first.body.posted,unchanged:0})
+  expect([await total(),await audits()]).toEqual([m,a])
+ })
+ test('a stock change during the count is refused and nothing is posted',async()=>{
+  const p=(await stock(C.p))!,r=(await stock(C.r))!
+  const body=count([line(C.p,p+2,p),line(C.r,r+1,r)])
+  const out=await api('staff/movements',{as:S.issuer,body:issue({item:C.p,location:C.bin})})
+  expect(out.status).toBe(200)
+  const [m,stocks]=[await total(),[await stock(C.p),await stock(C.r)]]
+  await expectNotLogged(async()=>{
+   const res=await api('staff/movements/batch',{as:S.issuer,body})
+   expect(res.body.conflicts).toEqual([{line:body.lines[0].id,item:C.p,expected:p,now:p-1,last:{kind:'issue',quantity:1,at:expect.any(String)}}])
+   return res
+  },409)
+  expect([await total(),[await stock(C.p),await stock(C.r)]]).toEqual([m,stocks])
+  const fixed={...body,lines:[{...body.lines[0],expected:p-1,counted:p+1},body.lines[1]]}
+  const retry=await api('staff/movements/batch',{as:S.issuer,body:fixed})
+  expect(retry.status).toBe(200)
+  expect(retry.body.replayed).toBeUndefined()
+  expect(await stock(C.p)).toBe(p+1)
+ })
+ test('a line that matches the stock writes no movement and counts as unchanged',async()=>{
+  const r=(await stock(C.r))!,t=(await stock(C.t))!
+  const body=count([line(C.r,r,r),line(C.t,t+1,t)])
+  const before=await total()
+  const res=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(res.status).toBe(200)
+  expect(res.body.unchanged).toBe(1)
+  expect(res.body.posted.map((x:any)=>x.item)).toEqual([C.t])
+  expect(await total()).toBe(before+1)
+  const [entry]=await q("select details from inventory.audit where action='count.post' order by id desc limit 1")
+  expect(entry.details).toMatchObject({list:body.id,increases:1,decreases:0,unchanged:1,lines:[{item:C.r,before:r,counted:r},{item:C.t,before:t,counted:t+1}]})
+ })
+ test('count needs the inventory permission',async()=>{
+  const before=await total()
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.approver,body:count([line(C.p,1,0)])}),403)
+  expect(await total()).toBe(before)
+ })
+ test('sites, asset-tracked items and repeated items are refused',async()=>{
+  const p=(await stock(C.p))!
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,p+1,p)],{location:R.siteA})}),400)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.radio,1,0)])}),400)
+  const dup=await api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,p+1,p),line(C.p,p+2,p)])})
+  expect(dup.status).toBe(400)
+  expect(dup.body.error).toBe('Each item can appear once in a count')
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,p+1,p),line(C.p,p+2,p)])}),400)
+  expect(await stock(C.p)).toBe(p)
+ })
+ test('a transfer into the bin makes a later count a Stock count',async()=>{
+  await q("insert into inventory.records(id,kind,data) values($1,'item',$2)",[C.u,JSON.stringify({name:'Count U',sku:'COUNT-U',category:'site',threshold:0,requestable:false,serialized:false})])
+  await q('insert into inventory.stock values($1,$2,5,0)',[C.u,R.loc])
+  const moved=await api('staff/movements',{as:S.issuer,body:{id:uuid(),kind:'transfer',item:C.u,location:R.loc,destination:C.bin,quantity:2,reason:'Restock'}})
+  expect(moved.status).toBe(200)
+  expect(await stock(C.u)).toBe(2)
+  const res=await api('staff/movements/batch',{as:S.issuer,body:count([line(C.u,3,2)])})
+  expect(res.status).toBe(200)
+  expect(res.body.posted).toMatchObject([{item:C.u,kind:'increase',quantity:1,reason:'Stock count'}])
+ })
+ test('a record that is not a location and an unknown item are 404 and write nothing',async()=>{
+  const before=await total()
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(C.p,1,0)],{location:R.shirt})}),404)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:count([line(uuid(),1,0)])}),404)
+  expect(await total()).toBe(before)
+ })
+})
+
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
@@ -785,7 +906,7 @@ describe('route guard',()=>{
  test('every write route is known and has an L2 case that checked its audit entry',()=>{
   const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
   // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add an expectLogged case above, then add it here.
-  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/labels/printed','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/labels/printed','POST /api/staff/movements','POST /api/staff/movements/batch','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
   expect(writes.filter(w=>!covered.has(w)&&!noEntry.includes(w))).toEqual([])
  })
 })

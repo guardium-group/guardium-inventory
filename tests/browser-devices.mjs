@@ -137,8 +137,77 @@ try{
    if(shots)await page.screenshot({path:`${shots}/${width}x${height}-panel-print-labels.png`})
    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})
   }
+  // Count screens (click-driven, as the issuer, who has inventory). Each size starts with a fresh context, so no saved count.
+  {
+   await page.goto(demo.url+'/__demo?role=issuer')
+   await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
+   const code=async text=>{const f=page.getByLabel('Code',{exact:true});await f.fill(text);await f.press('Enter')}
+   const verify=async(kind,dialog)=>{
+    if(dialog){
+     const box=await dialog.boundingBox()
+     check(box&&box.x>=0&&box.x+box.width<=width+1&&box.height<=height+1,`${tag}: ${kind} exceeds the viewport (${JSON.stringify(box)})`)
+    }
+    const m=await page.evaluate(measure)
+    check(m.overflow<=1,`${tag}: ${kind} causes sideways scroll (${m.overflow}px)`)
+    check(m.bigIcons===0,`${tag}: ${kind} has ${m.bigIcons} oversized icons`)
+    check(m.csp.length===0,`${tag}: ${kind} CSP violations ${m.csp.join(', ')}`)
+    check(m.small.length===0,`${tag}: ${kind} small touch targets: ${m.small.join('; ')}`)
+    if(shots)await page.screenshot({path:`${shots}/${width}x${height}-count-${kind.replace(/\W+/g,'-')}.png`})
+   }
+   const chooseBin=async(search,pattern)=>{
+    await page.getByRole('button',{name:'Choose a location instead'}).click()
+    const sheet=page.getByRole('dialog',{name:'Choose a location'})
+    await sheet.waitFor()
+    await sheet.getByLabel('Search locations').fill(search)
+    await sheet.getByRole('button',{name:pattern}).waitFor()
+    return sheet
+   }
+   // Scan page with the job bar.
+   await page.goto(demo.url+'/#/scan')
+   await page.getByLabel('Code',{exact:true}).waitFor()
+   await page.getByRole('button',{name:'Count',exact:true}).waitFor()
+   await page.waitForLoadState('networkidle')
+   await verify('scan page with job bar')
+   // Choose-a-location screen, then its sheet.
+   await page.goto(demo.url+'/#/scan?job=count')
+   await page.getByRole('button',{name:'Choose a location instead'}).waitFor()
+   await page.waitForLoadState('networkidle')
+   await verify('choose a location')
+   let sheet=await chooseBin('Bin 2',/Bin 2/)
+   await verify('location list',sheet)
+   // Counting.
+   await sheet.getByRole('button',{name:/Bin 2/}).click()
+   await page.getByRole('heading',{name:'Counting Bin 2 · B-02',level:1}).waitFor()
+   await code('UNI-TIE-OS')
+   await page.getByRole('button',{name:/^Count for .*: 1$/}).waitFor()
+   await verify('counting')
+   // Finish-first dialog.
+   await code('B-04')
+   const finish=page.getByRole('alertdialog',{name:"That's the label for Bin 4 · B-04"})
+   await finish.waitFor()
+   await verify('finish-first dialog',finish)
+   await page.keyboard.press('Escape');await finish.waitFor({state:'detached'})
+   // Review.
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review count',level:1}).waitFor()
+   await verify('review')
+   // Review with a not-scanned row: Shelf B, only UNI-TQE-OS counted. A fresh page load keeps this size's other saved count out of the way.
+   await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('guardium-checks',1);r.onsuccess=()=>{const db=r.result,t=db.transaction('local','readwrite'),s=t.objectStore('local');s.openCursor().onsuccess=e=>{const c=e.target.result;if(c){if(String(c.key).startsWith('scan-draft:'))c.delete();c.continue()}};t.oncomplete=()=>{db.close();ok()}}}))
+   await page.goto(demo.url+'/#/scan?job=count');await page.reload()
+   await page.getByRole('button',{name:'Choose a location instead'}).waitFor()
+   sheet=await chooseBin('Shelf B',/Shelf B/)
+   await sheet.getByRole('button',{name:/Shelf B/}).click()
+   await page.getByRole('heading',{name:'Counting Shelf B · SH-B',level:1}).waitFor()
+   await code('UNI-TQE-OS')
+   await page.getByRole('button',{name:/^Count for .*: 1$/}).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review count',level:1}).waitFor()
+   await page.getByText('Not scanned · on record here').waitFor()
+   await page.locator('li',{hasText:'UNI-JKT-XL'}).waitFor()
+   await verify('review with not-scanned row')
+  }
   await context.close()
-  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels + print labels, ${desktopNav?'sidebar':'drawer'} nav`)
+  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels + print labels + 7 count screens, ${desktopNav?'sidebar':'drawer'} nav`)
  }
 
  // Permission-filtered navigation and stock visibility.

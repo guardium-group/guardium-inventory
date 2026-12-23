@@ -5,6 +5,7 @@ import {useWorkspace} from '../app/workspace-data'
 import {buttonClass} from '../ui'
 import {Icon} from './icons'
 import {Alert,SearchInput} from './ui/kit'
+import {Sheet} from './ui/sheet'
 import {recordLabel} from '../lib/activity'
 import {RETAIL_FORMATS} from '../lib/scan/codes'
 
@@ -31,6 +32,14 @@ export function ItemSearch({rows,onPick,className}:{rows:RecordRow[];onPick:(ite
    {!found.length&&<li className="py-4 text-[13.5px] text-muted">No item matches.</li>}
   </ul>
  </div>
+}
+
+/** Pick the item a barcode belongs to, confirm, and link it. `onLinked` receives the chosen item. */
+export function LinkPicker({code,rows,onClose,onLinked}:{code:string;rows:RecordRow[];onClose:()=>void;onLinked:(item:RecordRow)=>void}){
+ const [chosen,setChosen]=useState<RecordRow|null>(null)
+ return <><Sheet open onOpenChange={o=>{if(!o)onClose()}} title="Link to an item" chip={<><Icon name="link" className="size-3.5"/>{code}</>}>
+  <ItemSearch className="px-5 py-3" rows={rows} onPick={setChosen}/>
+ </Sheet>{chosen&&<ConfirmLink code={code} item={chosen} onCancel={()=>setChosen(null)} onLinked={()=>onLinked(chosen)}/>}</>
 }
 
 /** "Link this barcode?" Posts only the barcode; a 409 shows the server's "Already linked to …". */

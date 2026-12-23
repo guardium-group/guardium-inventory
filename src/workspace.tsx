@@ -38,7 +38,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
  const pending=rows.filter(r=>r.kind==='request'&&r.data.status==='pending').length
  useEffect(()=>{document.title=section.label+' · Guardium Inventory'},[section.label])
  // Without any loaded data, empty lists would read as "nothing to do". Sites and Settings still work (checks save on this device).
- const blocked=(status==='error'||(status==='offline'&&!lastLoaded))&&!['sites','settings'].includes(section.id)
+ const blocked=(status==='error'||(status==='offline'&&!lastLoaded))&&!['sites','settings','scan'].includes(section.id)
  if(blocked)return <Shell active={section.id} title={section.label} counts={{}} onSignOut={onSignOut}>
   <PageHeader title={section.label}/>
   {status==='error'?<Alert tone="error" live title="Couldn’t load inventory data." action={<button type="button" className={buttonClass('outline','sm')} onClick={()=>void refresh()}><Icon name="refresh"/>Retry</button>}>Check your connection and try again. Nothing shown here is up to date until it loads.</Alert>

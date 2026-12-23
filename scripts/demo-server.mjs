@@ -519,6 +519,55 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     })
     return { ok: true }
   })
+  // Mirrors POST /api/staff/movements/batch in src/worker.ts: a whole stock count at one location, refused if any expected figure is stale.
+  staffRoute('POST', '/api/staff/movements/batch', ({ body }, s) => {
+    need(s, 'inventory')
+    const raw = v.obj(body, 'body')
+    const b = {
+      id: v.uuid(raw.id, 'id').toLowerCase(), kind: v.oneOf(raw.kind, 'kind', ['count']), location: v.uuid(raw.location, 'location').toLowerCase(), startedAt: v.datetime(raw.startedAt, 'startedAt'),
+      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), counted: v.int(l.counted, `lines.${i}.counted`, 0, 1000000), expected: v.int(l.expected, `lines.${i}.expected`, 0, 1000000) } }),
+    }
+    if (new Set(b.lines.map((l) => l.item.toLowerCase())).size < b.lines.length || new Set(b.lines.map((l) => l.id.toLowerCase())).size < b.lines.length) throw new Fault('Each item can appear once in a count')
+    return tx(() => {
+      if (!claim(b.id, s, 'count')) {
+        const entry = state.audit.find((a) => a.action === 'count.post' && a.details?.list === b.id)
+        const order = (entry?.details.lines ?? []).map((l) => l.item)
+        const posted = state.movements.filter((m) => m.details?.list === b.id)
+          .map((m) => ({ id: m.id, item: m.item, kind: m.kind, quantity: m.quantity, reason: m.details.reason, before: m.details.before, counted: m.details.counted }))
+          .sort((x, y) => order.indexOf(x.item) - order.indexOf(y.item))
+        return { replayed: true, posted, unchanged: entry?.details.unchanged ?? 0 }
+      }
+      const place = state.records.find((r) => r.id === b.location)
+      if (place?.kind === 'site') throw new Fault('Sites are counted with the movement form')
+      if (place?.kind !== 'location') throw new Fault('Record not found', 404)
+      for (const l of [...b.lines].sort((x, y) => (x.item < y.item ? -1 : x.item > y.item ? 1 : 0))) {
+        const sku = find(l.item, 'item')
+        if (sku.data.serialized) throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be counted here`)
+      }
+      const touches = (m, item) => m.item === item && (m.location === b.location || m.destination === b.location)
+      const conflicts = []
+      for (const l of b.lines) {
+        const now = state.stock.find((r) => r.item === l.item && r.location === b.location)?.available ?? 0
+        if (now === l.expected) continue
+        const last = state.movements.find((m) => touches(m, l.item))
+        conflicts.push({ line: l.id, item: l.item, expected: l.expected, now, ...(last && { last: { kind: last.kind, quantity: last.quantity, at: last.created_at } }) })
+      }
+      if (conflicts.length) throw new Fault('Stock changed while you were counting. Nothing was posted.', 409, { conflicts })
+      const posted = []
+      for (const l of b.lines) {
+        const diff = l.counted - l.expected
+        if (!diff) continue
+        const kind = diff > 0 ? 'increase' : 'decrease', quantity = Math.abs(diff)
+        const reason = state.movements.some((m) => touches(m, l.item)) ? 'Stock count' : 'Opening count'
+        updateBalance(l.item, b.location, ...stockDelta(kind, quantity))
+        state.movements.unshift({ id: l.id, item: l.item, location: b.location, destination: null, employee: null, actor: s.id, kind, quantity, details: { reason, list: b.id, before: l.expected, counted: l.counted }, created_at: nowIso() })
+        posted.push({ id: l.id, item: l.item.toLowerCase(), kind, quantity, reason, before: l.expected, counted: l.counted })
+      }
+      const unchanged = b.lines.length - posted.length
+      audit(s, 'count.post', b.location, { list: b.id, location: b.location.toLowerCase(), startedAt: b.startedAt, increases: posted.filter((p) => p.kind === 'increase').length, decreases: posted.filter((p) => p.kind === 'decrease').length, unchanged, lines: b.lines.map((l) => ({ item: l.item.toLowerCase(), before: l.expected, counted: l.counted })) })
+      return { ok: true, posted, unchanged }
+    })
+  })
   staffRoute('POST', '/api/staff/labels/printed', ({ body }, s) => {
     need(s, 'inventory', 'issue', 'purchasing', 'sites')
     const raw = v.obj(body, 'body')
