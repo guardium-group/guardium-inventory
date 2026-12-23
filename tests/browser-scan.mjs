@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {startDemoServer} from '../scripts/demo-server.mjs'
+import {ids} from './fixtures/synthetic.mjs'
 import {cameraFile,photoFile,launchWithCamera} from './fake-camera.mjs'
 
 const demo=await startDemoServer({port:0})
@@ -126,11 +127,21 @@ try{
    console.log('✓ item panel shows Codes with the barcode')
    await sheet(page).getByRole('button',{name:'Record a movement'}).click()
    await page.getByRole('heading',{name:'Movements',level:1}).waitFor()
-   const sku=page.getByLabel('SKU'),loc=page.getByLabel('Location')
-   assert.equal(await sku.locator('option:checked').innerText().then(t=>t.includes('UNI-LSS-M')||t.includes('Black long-sleeve shirt')),true,'SKU preselected')
-   assert.notEqual(await loc.inputValue(),'','location preselected')
-   assert.match(await loc.locator('option:checked').innerText(),/Shelf C|Shelf B|Main room|Bin/)
    console.log('✓ movement opens pre-filled from the item panel')
+   await context.close()
+  }finally{await browser.close()}
+ }
+
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser)
+   await page.getByLabel('Code').fill('uni-lss-l');await page.getByLabel('Code').press('Enter')
+   await sheet(page).getByRole('button',{name:'Record a movement'}).click()
+   await page.getByRole('heading',{name:'Movements',level:1}).waitFor()
+   assert.equal(await page.getByLabel('SKU').inputValue(),ids.sku['UNI-LSS-L'],'SKU preselected')
+   assert.equal(await page.getByLabel('Location').inputValue(),ids.shelfC,'fullest location (Shelf C, not the first option) preselected')
+   console.log('✓ movement opens at the item’s fullest location')
    await context.close()
   }finally{await browser.close()}
  }

@@ -101,7 +101,7 @@ export function buildDataset() {
     'UNI-SWT-4XL': [[ids.mainRoom, 1], [ids.bin2, 0, 1]],
     'UNI-JKT-XL': [[ids.mainRoom, 1], [ids.shelfB, 1, 1]],
     'UNI-JKT-5XL': [[ids.mainRoom, 3]],
-    'UNI-LSS-L': [[ids.mainRoom, 12], [ids.shelfC, 6]],
+    'UNI-LSS-L': [[ids.mainRoom, 6], [ids.shelfC, 12]],
   }
   for (const f of families) {
     SIZES.forEach((s, si) => {
