@@ -46,6 +46,7 @@ export function Scan({params}:{params:URLSearchParams}){
      </details>
     </>}
     {camera==='unavailable'&&<Alert tone="warning">No camera is available on this device. Type the code instead.</Alert>}
+    {camera==='failed'&&<Alert tone="warning">The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.</Alert>}
     <Scanner paused={!!code} onState={setCamera} onRead={r=>open(r.code)}/>
     <form onSubmit={find} className="mt-4">
      <Field label="Code"><Input value={typed} onChange={e=>setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="font-mono"/></Field>

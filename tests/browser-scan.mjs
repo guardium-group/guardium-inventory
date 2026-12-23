@@ -11,8 +11,9 @@ import {cameraFile,photoFile,launchWithCamera} from './fake-camera.mjs'
 const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'scan-'))
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
-async function open(browser,path='/#/scan'){
- const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+async function open(browser,path='/#/scan',options={},setup){
+ const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
+ await setup?.(context)
  await context.addInitScript(()=>{window.__csp=[];addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI))})
  const page=await context.newPage(),messages=[]
  page.on('console',m=>messages.push(m.text()))
@@ -38,10 +39,25 @@ try{
    assert.deepEqual(messages.filter(m=>/Content Security Policy|Refused/.test(m)),[],'no CSP console messages')
    assert.equal(wasm.length,1,'the .wasm came from our own origin: '+wasm)
    assert.ok(wasm[0].startsWith(demo.url+'/assets/'),wasm[0])
-   await page.evaluate(()=>navigator.serviceWorker.ready)
+   await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(async()=>(await caches.keys()).length&&(await (await caches.open((await caches.keys())[0])).keys()).some(r=>r.url.includes('wasm')),null,{timeout:20000})
    await context.setOffline(true)
    assert.equal(await page.evaluate(async u=>(await fetch(u)).status,wasm[0]),200,'the .wasm is served offline by the service worker')
    console.log('✓ engine under the real CSP, no torch, wasm offline')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A label still in view does not reopen its result after it is closed.
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))
+  try{
+   const {context,page}=await open(browser)
+   await sheet(page).getByText('Bin 2').first().waitFor({timeout:20000})
+   await page.waitForTimeout(1500) // longer than the 1.1 s rearm, so the filter has forgotten the code
+   await page.keyboard.press('Escape');await sheet(page).waitFor({state:'detached'})
+   await page.waitForTimeout(1500)
+   assert.equal(await sheet(page).count(),0,'no result dialog reopened')
+   assert.ok(!page.url().includes('code='),'no code in the hash')
+   console.log('✓ a label still in view does not reopen')
    await context.close()
   }finally{await browser.close()}
  }
@@ -62,6 +78,20 @@ try{
    await page.getByLabel('Code').fill('nope-zzz');await page.getByRole('button',{name:'Find'}).click()
    await sheet(page).getByText('Not recognised').waitFor()
    console.log('✓ blocked camera, then typing')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // An engine that cannot load is not "no camera".
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))
+  try{
+   const {context,page}=await open(browser,'/#/scan',{serviceWorkers:'block'},c=>c.route('**/*.wasm',r=>r.abort()))
+   await page.getByText('The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.').waitFor({timeout:20000})
+   assert.equal(await page.getByText('No camera is available').count(),0)
+   await page.getByRole('button',{name:'Find'}).waitFor()
+   await page.getByLabel('Code').fill('rm-1');await page.getByLabel('Code').press('Enter')
+   await sheet(page).getByText('Main room').first().waitFor()
+   console.log('✓ engine that fails to load says so; typing still works')
    await context.close()
   }finally{await browser.close()}
  }

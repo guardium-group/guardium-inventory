@@ -5,7 +5,7 @@ import {normaliseCode} from '../lib/scan/codes'
 import {createRepeatFilter} from '../lib/scan/repeat'
 import type {Decoder} from '../lib/scan/decoder'
 
-export type ScanState='starting'|'live'|'blocked'|'unavailable'
+export type ScanState='starting'|'live'|'blocked'|'unavailable'|'failed'
 export type ScanRead={code:string;raw:string;format:string}
 export const PROBLEM='Couldn’t read that code. Hold it steady and try again.'
 let decoder:Promise<Decoder>|undefined
@@ -16,11 +16,14 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
  const video=useRef<HTMLVideoElement>(null),track=useRef<MediaStreamTrack|null>(null)
  const latest=useRef({onRead,paused,onState});latest.current={onRead,paused,onState}
  const [state,setState]=useState<ScanState>('starting'),[torch,setTorch]=useState<boolean|null>(null),[problem,setProblem]=useState(''),[flash,setFlash]=useState(false),[announce,setAnnounce]=useState('')
+ const repeatRef=useRef(createRepeatFilter()),lastCode=useRef<string|null>(null),wasPaused=useRef(false)
  const flashTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
  useEffect(()=>{latest.current.onState?.(state)},[state])
+ // A label still in view when its result is closed counts as just seen, so it reads again only after 1.1 s out of view.
+ useEffect(()=>{if(wasPaused.current&&!paused&&lastCode.current)repeatRef.current.accept(lastCode.current);wasPaused.current=!!paused},[paused])
  useEffect(()=>{
   let cancelled=false,timer:ReturnType<typeof setInterval>|undefined,stream:MediaStream|undefined,busy=false
-  const repeat=createRepeatFilter()
+  const repeat=repeatRef.current
   const stop=()=>{stream?.getTracks().forEach(t=>t.stop());track.current=null}
   async function start(){
    try{
@@ -30,7 +33,8 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
     const t=stream.getVideoTracks()[0];track.current=t
     setTorch(!!(t?.getCapabilities?.() as any)?.torch)
     const el=video.current!;el.srcObject=stream;await el.play().catch(()=>undefined)
-    const engine=await loadDecoder()
+    let engine:Decoder
+    try{engine=await loadDecoder()}catch{stop();if(!cancelled)setState('failed');return}
     if(cancelled)return
     setState('live')
     timer=setInterval(async()=>{
@@ -43,7 +47,7 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
        const code=normaliseCode(r.rawValue,r.format)
        if(code===null){feedback('problem');setProblem(PROBLEM);setAnnounce(PROBLEM);continue}
        if(!repeat.accept(code))continue
-       feedback('good');setProblem('');setFlash(true);clearTimeout(flashTimer.current);flashTimer.current=setTimeout(()=>setFlash(false),600)
+       lastCode.current=code;feedback('good');setProblem('');setFlash(true);clearTimeout(flashTimer.current);flashTimer.current=setTimeout(()=>setFlash(false),600)
        setAnnounce('Read '+code);onRead({code,raw:r.rawValue,format:r.format})
       }
      }catch{/* a frame that can't be read is skipped */}finally{busy=false}
@@ -61,7 +65,7 @@ export function Scanner({onRead,paused,onState}:{onRead:(r:ScanRead)=>void;pause
   const next=!torchOn
   try{await track.current?.applyConstraints({advanced:[{torch:next} as MediaTrackConstraintSet]});setTorchOn(next)}catch{/* the phone refused */}
  }
- if(state==='blocked'||state==='unavailable')return null
+ if(state==='blocked'||state==='unavailable'||state==='failed')return null
  return <div className="relative aspect-[3/4] max-h-[70dvh] w-full overflow-hidden rounded-2xl bg-night sm:aspect-[4/3]">
   <video ref={video} playsInline muted autoPlay aria-label="Camera view" className="absolute inset-0 size-full object-cover"/>
   <div className={cn('pointer-events-none absolute inset-[14%] rounded-2xl border-[3px] transition-colors',flash?'border-green-400 bg-green-400/10':'border-white/80')} aria-hidden="true"/>

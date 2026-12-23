@@ -10,7 +10,7 @@ export async function createDecoder():Promise<Decoder>{
  if(native){const supported=await native.getSupportedFormats().catch(()=>[] as string[]);if(FORMATS.every(f=>supported.includes(f)))Ctor=native}
  if(!Ctor){
   const [{BarcodeDetector,prepareZXingModule},{default:wasmUrl}]=await Promise.all([import('barcode-detector/ponyfill'),import('zxing-wasm/reader/zxing_reader.wasm?url')])
-  prepareZXingModule({overrides:{locateFile:(path:string,prefix:string)=>path.endsWith('.wasm')?wasmUrl:prefix+path},fireImmediately:true})
+  await prepareZXingModule({overrides:{locateFile:(path:string,prefix:string)=>path.endsWith('.wasm')?wasmUrl:prefix+path},fireImmediately:true}) // awaited, so a .wasm that can't load rejects here
   Ctor=BarcodeDetector as unknown as Detector
  }
  const detector=new Ctor({formats:[...FORMATS]})
