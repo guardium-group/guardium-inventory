@@ -19,6 +19,7 @@ describe('startCount',()=>{
   expect(Object.keys(d.expected).sort()).toEqual(['A','B','C'])
   expect(d.expected.A).toEqual({available:10,label:'Item A'})
   expect(d.inspection).toBe(3)
+  expect(d.inspectionBy).toEqual({A:2,C:1})
   expect(d.lines).toEqual([])
   expect(d.version).toBe(1)
  })

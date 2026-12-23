@@ -27,7 +27,7 @@ export function History({recordId,kind}:{recordId:string;kind:'item'|'location'|
  const countedText=(m:{item:string;location:string;details:Record<string,any>|null}):string|null=>{
   if(!m.details?.list)return null
   let target:string
-  if(kind==='location'){const it=rows.find(r=>r.id===m.item);target=it?itemLabel(it):'item'}
+  if(kind==='location'){const it=rows.find(r=>r.id===m.item);target=it?itemLabel(it):'an item'}
   else{const loc=rows.find(r=>r.id===m.location);target='in '+(loc?(loc.data.code||loc.data.name):'a location')}
   const line=countLine(m.details,target)
   return line&&line+(m.details.reason?' · '+m.details.reason:'')

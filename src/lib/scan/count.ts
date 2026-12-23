@@ -3,8 +3,12 @@ export type Stale={was:number;last?:{kind:string;quantity:number;at:string}}
 export type CountLine={id:string;item:string;label:string;counted:number;expected:number;confirmed?:true;stale?:Stale}
 export type CountDraft={version:1;id:string;location:string;locationLabel:string;startedAt:string
  pending?:true
+ /** When the list was sent and no answer came back; set together with `pending`. */
+ sentAt?:string
  expected:Record<string,{available:number;label:string}>
  inspection:number
+ /** Item to units awaiting inspection here when the count started (countable items with some). Missing in older drafts. */
+ inspectionBy?:Record<string,number>
  lines:CountLine[]}
 export type Conflict={line:string;item:string;expected:number;now:number;last?:{kind:string;quantity:number;at:string}}
 export type Posted={id:string;item:string;kind:'increase'|'decrease';quantity:number;reason:'Opening count'|'Stock count';before:number;counted:number}
@@ -14,7 +18,7 @@ export function startCount(o:{id:string;location:string;locationLabel:string;sta
  const rows=o.stock.filter(r=>r.location===o.location&&o.countable(r.item))
  return {version:1,id:o.id,location:o.location,locationLabel:o.locationLabel,startedAt:o.startedAt,
   expected:Object.fromEntries(rows.map(r=>[r.item,{available:r.available,label:o.labelOf(r.item)}])),
-  inspection:rows.reduce((s,r)=>s+r.inspection,0),lines:[]}
+  inspection:rows.reduce((s,r)=>s+r.inspection,0),inspectionBy:Object.fromEntries(rows.filter(r=>r.inspection>0).map(r=>[r.item,r.inspection])),lines:[]}
 }
 
 /** One more unit of `item`; the first scan adds the line and fixes its movement id. A scan clears a confirmed 0. */

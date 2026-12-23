@@ -11,7 +11,7 @@ import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
 import {ConfirmDialog} from '../components/confirm-dialog'
-import {Count,discardDraft,readDraft} from './count'
+import {Count,discardDraft,readDraft,savedAt} from './count'
 import type {CountDraft} from '../lib/scan/count'
 import {normaliseCode} from '../lib/scan/codes'
 import {recordLabel} from '../lib/activity'
@@ -136,7 +136,7 @@ function DraftBanner(){
  if(!draft)return null
  const n=draft.lines.length
  return <>
-  <Alert tone="info" className="mb-4" title={'Counting '+draft.locationLabel+" isn't finished"} action={<span className="flex gap-2"><button type="button" className={buttonClass('primary','sm','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}>Continue</button><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>setConfirming(true)}>Discard</button></span>}>{n+(n===1?' line':' lines')} · saved on this phone {formatTime(draft.startedAt)}</Alert>
-  {confirming&&<ConfirmDialog title="Discard this count?" body={'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);void discardDraft(staff.id).then(()=>setDraft(null))}}/>}
+  <Alert tone="info" className="mb-4" title={draft.pending?'Counting '+draft.locationLabel+' may already have posted':'Counting '+draft.locationLabel+" isn't finished"} action={<span className="flex gap-2"><button type="button" className={buttonClass('primary','sm','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}>Continue</button><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>setConfirming(true)}>Discard</button></span>}>{n+(n===1?' line':' lines')} · {draft.pending?'sent '+savedAt(draft.sentAt??draft.startedAt)+', no answer yet':'saved on this phone '+savedAt(draft.startedAt)}</Alert>
+  {confirming&&<ConfirmDialog title="Discard this count?" body={draft.pending?'This count may already have posted. Discarding removes it from this phone only.':'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);void discardDraft(staff.id).then(()=>setDraft(null))}}/>}
  </>
 }
