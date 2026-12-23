@@ -98,6 +98,7 @@ describe('actionLabel',()=>{
   expect(actionLabel('item.save',{created:true,changes:[]})).toBe('Added an item')
   expect(actionLabel('item.save',{created:false,changes:[]})).toBe('Edited an item')
   expect(actionLabel('item.save',null)).toBe('Saved an item')
+  expect(actionLabel('item.barcode_add',{created:false,changes:[]})).toBe('Linked a barcode')
   expect(actionLabel('location.save',{created:true})).toBe('Added a location')
   expect(actionLabel('employee.save',{created:false})).toBe('Edited an employee')
   expect(actionLabel('order.save',undefined)).toBe('Saved an order')
@@ -129,6 +130,9 @@ describe('fieldLabel',()=>{
 })
 
 describe('describeDetails',()=>{
+ test('a linked barcode reads as one added code',()=>{
+  expect(describeDetails({created:false,changes:[{field:'barcodes',added:['4006381333931'],removed:[]}]})).toEqual(['Barcodes: +4006381333931'])
+ })
  test('edits keep one line per change',()=>{
   expect(describeDetails({created:false,changes:[{field:'group'},{field:'threshold',before:2,after:5},{field:'barcodes',added:['1'],removed:['2']}]}))
    .toEqual(['Group changed','Threshold: 2 → 5','Barcodes: +1 −2'])

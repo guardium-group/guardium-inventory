@@ -706,6 +706,42 @@ describe('barcodes, location codes and one owner per code',()=>{
   expect(dups.status).toBe(200)
   expect((await stored(dups.body.id)).barcodes).toHaveLength(10)
  })
+ describe('linking one barcode to an item',()=>{
+  const link=(rid:string,code:unknown,as=S.issuer)=>api(`staff/items/${rid}/barcodes`,{as,body:{code}})
+  test('a link is logged, normalised, and touches no other field',async()=>{
+   const it=await newItem('ADD-'+tag)
+   await q("update inventory.records set data=jsonb_set(data,'{name}','\"Edited elsewhere\"') where id=$1",[it])
+   const res=await expectLogged('POST /api/staff/items/:id/barcodes',()=>link(it,' ab'+tag.toLowerCase()+' '),{action:'item.barcode_add',actor:S.issuer,record:it})
+   expect(res.body).toEqual({ok:true,code:'AB'+tag})
+   const data=await stored(it)
+   expect(data.name).toBe('Edited elsewhere');expect(data.barcodes).toEqual(['AB'+tag])
+   const [{details}]=await q<{details:any}>("select details from inventory.audit where record=$1 and action='item.barcode_add'",[it])
+   expect(details).toEqual({created:false,changes:[{field:'barcodes',added:['AB'+tag],removed:[]}]})
+  })
+  test('a code on another item names its owner',async()=>{
+   const a=await newItem('OWNA-'+tag,{barcodes:['OB'+tag]}),b=await newItem('OWNB-'+tag)
+   await expectNotLogged(()=>link(b,'ob'+tag),409)
+   const res=await link(b,'OB'+tag)
+   expect(res.body.error).toBe('Already linked to Coded OWNA-'+tag);expect(res.body.owner.id).toBe(a)
+  })
+  test('adding twice, or adding its own SKU, is harmless and logs nothing',async()=>{
+   const it=await newItem('TWICE-'+tag)
+   expect((await link(it,'0012345678905')).status).toBe(200)
+   await expectNotLogged(()=>link(it,'012345678905'),200)
+   await expectNotLogged(()=>link(it,'twice-'+tag),200)
+   expect((await stored(it)).barcodes).toEqual(['0012345678905'])
+  })
+  test('needs inventory, a known item, a real code, and room',async()=>{
+   const it=await newItem('REF-'+tag)
+   await expectNotLogged(()=>link(it,'RF'+tag,S.approver),403)
+   await expectNotLogged(()=>link(uuid(),'RF'+tag),404)
+   await expectNotLogged(()=>link(it,'  '),400)
+   expect((await link(it,'  ')).body.error).toBe('Enter a barcode')
+   const full=await newItem('FULL-'+tag,{barcodes:Array.from({length:10},(_,i)=>`FB${i}${tag}`)})
+   await expectNotLogged(()=>link(full,'FB10'+tag),400)
+   expect((await link(full,'FB10'+tag)).body.error).toBe('An item can have at most 10 barcodes')
+  })
+ })
 })
 
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
@@ -715,7 +751,7 @@ describe('route guard',()=>{
  test('every write route is known and has an L2 case that checked its audit entry',()=>{
   const writes=[...new Set(app.routes.filter(r=>['POST','PUT','PATCH','DELETE'].includes(r.method)).map(r=>r.method+' '+r.path))].sort()
   // Every write route must log to the activity log (spec §3.2). Adding a route? Log it, add an expectLogged case above, then add it here.
-  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
+  expect(writes).toEqual(['POST /api/onboarding/password','POST /api/public/requests','POST /api/staff/accounts','POST /api/staff/accounts/:id/temporary-password','POST /api/staff/checks','POST /api/staff/export','POST /api/staff/import/employees','POST /api/staff/items/:id/barcodes','POST /api/staff/movements','POST /api/staff/orders/:id/cancel','POST /api/staff/push/subscribe','POST /api/staff/push/unsubscribe','POST /api/staff/records/:kind','POST /api/staff/requests/:id','POST /api/staff/retention/hold'])
   expect(writes.filter(w=>!covered.has(w)&&!noEntry.includes(w))).toEqual([])
  })
 })

@@ -243,6 +243,22 @@ app.post('/api/staff/records/:kind',async c=>{
  })
  return c.json({id})
 })
+app.post('/api/staff/items/:id/barcodes',async c=>{
+ need(c.var.staff,'inventory')
+ const id=uuid.parse(c.req.param('id')),b=z.object({code:z.string().max(250)}).parse(await c.req.json())
+ const code=normaliseCode(b.code)
+ if(!code)throw new Fault('Enter a barcode')
+ await c.var.db.transaction(async tx=>{
+  await tx.execute(sql`select pg_advisory_xact_lock(533)`)
+  const item=await row(tx,id,'item',true)
+  if(codesOf('item',item.data).has(code))return
+  await assertCodesFree(tx,id,[code],(v,label)=>'Already linked to '+label)
+  if((item.data.barcodes??[]).length>=10)throw new Fault('An item can have at most 10 barcodes')
+  await tx.execute(sql`update inventory.records set data=jsonb_set(data,'{barcodes}',coalesce(data->'barcodes','[]'::jsonb)||${j([code])}::jsonb),updated_at=now() where id=${id}`)
+  await audit(tx,c.var.staff,'item.barcode_add',id,{created:false,changes:[{field:'barcodes',added:[code],removed:[]}]})
+ })
+ return c.json({ok:true,code})
+})
 app.post('/api/staff/requests/:id',async c=>{
  need(c.var.staff,'approve')
  const id=uuid.parse(c.req.param('id')),b=z.object({status:z.enum(['approved','declined']),employee:uuid.optional()}).parse(await c.req.json())

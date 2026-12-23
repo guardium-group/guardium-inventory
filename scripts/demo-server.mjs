@@ -165,6 +165,16 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   const audit = (s, action, record = null, details = null) => state.audit.unshift({ id: state.audit.length + 1, actor: s?.id ?? null, action, record, details: details ?? null, created_at: nowIso() })
   const can = (s, ...p) => s.superadmin || p.some((x) => s.permissions.includes(x))
   const need = (s, ...p) => { if (!can(s, ...p)) throw new Fault('Permission required', 403) }
+  const codesOf = (k, d) => {
+    const out = new Set(), put = (x) => { const n = typeof x === 'string' ? normaliseCode(x) : null; if (n) out.add(n) }
+    if (k === 'item') { put(d?.sku); if (Array.isArray(d?.barcodes)) d.barcodes.forEach(put) }
+    if (k === 'location') put(d?.code)
+    if (k === 'asset') put(d?.tag)
+    return out
+  }
+  const assertFree = (self, values, message = (val, label) => `${val} is already used by ${label}`) => {
+    for (const val of values) for (const r of state.records) if (['item', 'location', 'asset'].includes(r.kind) && r.id !== self && codesOf(r.kind, r.data).has(val)) { const label = recordLabel(r); throw new Fault(message(val, label), 409, { owner: { kind: r.kind, id: r.id, label } }) }
+  }
   const siteAccess = (s, id) => can(s, 'sites') || s.sites.includes(id)
   const claim = (id, s, action) => {
     const prev = state.commands.get(id)
@@ -303,16 +313,6 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       if (kind === 'location' && cd) out.code = cd
       return out
     }
-    const codesOf = (k, d) => {
-      const out = new Set(), put = (x) => { const n = typeof x === 'string' ? normaliseCode(x) : null; if (n) out.add(n) }
-      if (k === 'item') { put(d?.sku); if (Array.isArray(d?.barcodes)) d.barcodes.forEach(put) }
-      if (k === 'location') put(d?.code)
-      if (k === 'asset') put(d?.tag)
-      return out
-    }
-    const assertFree = (self, values) => {
-      for (const val of values) for (const r of state.records) if (['item', 'location', 'asset'].includes(r.kind) && r.id !== self && codesOf(r.kind, r.data).has(val)) { const label = recordLabel(r); throw new Fault(`${val} is already used by ${label}`, 409, { owner: { kind: r.kind, id: r.id, label } }) }
-    }
     let previous = null, saved = null
     const id = tx(() => {
       if (kind === 'terms') { for (const r of state.records) if (r.kind === 'terms' && r.closed_at === null) r.closed_at = nowIso() }
@@ -333,6 +333,24 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     })
     audit(s, kind + '.save', id, { created: !rid, changes: describeChange(kind, previous, saved ?? data) })
     return { id }
+  })
+  staffRoute('POST', '/api/staff/items/:id/barcodes', ({ params, body }, s) => {
+    need(s, 'inventory')
+    const id = v.uuid(params[0], 'id'), b = v.obj(body, 'body')
+    if (typeof b.code !== 'string' || b.code.length > 250) bad('code', 'Invalid string')
+    const code = normaliseCode(b.code)
+    if (!code) throw new Fault('Enter a barcode')
+    let added = false
+    tx(() => {
+      const item = find(id, 'item')
+      if (codesOf('item', item.data).has(code)) return
+      assertFree(id, [code], (val, label) => 'Already linked to ' + label)
+      if ((item.data.barcodes ?? []).length >= 10) throw new Fault('An item can have at most 10 barcodes')
+      item.data = { ...item.data, barcodes: [...(item.data.barcodes ?? []), code] }; item.updated_at = nowIso()
+      added = true
+    })
+    if (added) audit(s, 'item.barcode_add', id, { created: false, changes: [{ field: 'barcodes', added: [code], removed: [] }] })
+    return { ok: true, code }
   })
   staffRoute('POST', '/api/staff/requests/:id', ({ params, body }, s) => {
     need(s, 'approve')
