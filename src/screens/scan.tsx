@@ -137,6 +137,6 @@ function DraftBanner(){
  const n=draft.lines.length
  return <>
   <Alert tone="info" className="mb-4" title={'Counting '+draft.locationLabel+" isn't finished"} action={<span className="flex gap-2"><button type="button" className={buttonClass('primary','sm','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}>Continue</button><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>setConfirming(true)}>Discard</button></span>}>{n+(n===1?' line':' lines')} · saved on this phone {formatTime(draft.startedAt)}</Alert>
-  {confirming&&<ConfirmDialog title="Discard this count?" body={'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);setDraft(null);void discardDraft(staff.id)}}/>}
+  {confirming&&<ConfirmDialog title="Discard this count?" body={'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);void discardDraft(staff.id).then(()=>setDraft(null))}}/>}
  </>
 }

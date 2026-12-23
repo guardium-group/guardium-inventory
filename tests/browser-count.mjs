@@ -6,10 +6,12 @@ import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {startDemoServer} from '../scripts/demo-server.mjs'
 import {cameraFile,launchWithCamera} from './fake-camera.mjs'
-import {ids} from './fixtures/synthetic.mjs'
+import {ids,roles} from './fixtures/synthetic.mjs'
 
 const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'count-'))
+/** Whether this phone still holds a staff member's saved count: read straight from IndexedDB, not from the banner, which appears only after its own async read. */
+const draftStored=(page,staffId)=>page.evaluate(id=>new Promise((ok,fail)=>{const r=indexedDB.open('guardium-checks',1);r.onerror=()=>fail(r.error);r.onsuccess=()=>{const db=r.result,g=db.transaction('local').objectStore('local').get('scan-draft:'+id);g.onsuccess=()=>{db.close();ok(g.result!==undefined)};g.onerror=()=>fail(g.error)}}),staffId)
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
 async function open(browser,path='/#/scan',options={},setup,role='issuer'){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
@@ -129,6 +131,7 @@ try{
    await page.getByText(/^2 lines · saved on this phone .+/).waitFor()
    await page.getByRole('button',{name:'Continue'}).click()
    await countButton(page,5).waitFor()
+   assert.equal(await draftStored(page,roles.issuer.id),true,'the count is saved on the phone')
    console.log('✓ resume: banner, Continue, same lines')
    // Opens offline, from the saved draft alone.
    await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:20000})
@@ -161,6 +164,7 @@ try{
    await page.reload()
    await page.getByLabel('Code',{exact:true}).waitFor()
    assert.equal(await page.getByText("isn't finished").count(),0,'still gone after a reload')
+   assert.equal(await draftStored(page,roles.issuer.id),false,'the discarded count is deleted from the phone')
    console.log('✓ discard removes the draft')
    await context.close()
   }finally{await browser.close()}
@@ -213,6 +217,7 @@ try{
    assert.equal(await page.getByText("isn't finished").count(),0,'the draft is gone')
    await page.reload();await page.getByLabel('Code',{exact:true}).waitFor()
    assert.equal(await page.getByText("isn't finished").count(),0,'still gone after a reload')
+   assert.equal(await draftStored(page,roles.issuer.id),false,'the posted count is deleted from the phone')
    await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-TQE-OS'])
    const panel=page.getByRole('dialog')
    await panel.locator('li',{hasText:'Shelf B'}).getByText('10 · 0').waitFor()
