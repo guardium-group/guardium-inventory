@@ -30,13 +30,13 @@ export function addScan(d:CountDraft,item:string,label:string,newId:()=>string):
 /** Counted minus expected: what the post would change. */
 export function changeOf(l:CountLine):number{return l.counted-l.expected}
 
-/** Sets an existing line to a typed figure (0 to 1,000,000), replacing the scans. */
+/** Sets an existing line to a typed figure (0 to 1,000,000), replacing the scans. A typed figure is a fresh count against the line's current `expected`, so it clears `stale`. */
 export function setCount(d:CountDraft,item:string,n:number):CountDraft{
  if(!Number.isInteger(n)||n<0||n>1_000_000)throw new RangeError('Count must be a whole number from 0 to 1,000,000')
  if(!d.lines.some(l=>l.item===item))return d
  return {...d,lines:d.lines.map(l=>{
   if(l.item!==item)return l
-  const {confirmed:_,...rest}=l
+  const {confirmed:_,stale:__,...rest}=l
   return {...rest,counted:n}
  })}
 }

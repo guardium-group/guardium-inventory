@@ -126,6 +126,17 @@ describe('conflicts',()=>{
   expect(d.lines.find(l=>l.item==='A')).toMatchObject({expected:9,counted:1})
   expect(canPost(d)).toBe(true)
  })
+ test('a typed figure on a stale line recounts it against the fresh figure',()=>{
+  const nid=ids()
+  let d=confirmZero(addScan(mk(),'A','Item A',nid),'B',nid)
+  d=applyConflicts(d,[{line:'m1',item:'A',expected:10,now:9,last}])
+  expect(canPost(d)).toBe(false)
+  d=setCount(d,'A',9)
+  const a=d.lines.find(l=>l.item==='A')!
+  expect(a.stale).toBeUndefined()
+  expect(a.expected).toBe(9)
+  expect(canPost(d)).toBe(true)
+ })
  test('recount of an item now at 0 may be left out',()=>{
   const nid=ids()
   let d=confirmZero(addScan(mk(),'A','Item A',nid),'B',nid)

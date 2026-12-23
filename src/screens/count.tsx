@@ -149,8 +149,8 @@ export function Count(){
    const labels:Record<string,string>={};for(const p of res.posted)labels[p.item]=labelOf(p.item)
    const result:Done={place:d.locationLabel,posted:res.posted,unchanged:res.unchanged,labels}
    await discardDraft(staff.id)
-   await refresh().catch(()=>undefined)
    draftRef.current=null;setDraft(null);setReviewing(false);setDone(result)
+   void refresh().catch(()=>undefined) // in the background: a slow reload must not hold back the Posted screen
   }catch(e){
    const cur=draftRef.current??d
    if(e instanceof ApiError){
@@ -186,7 +186,7 @@ export function Count(){
  </div>
  if(reviewing&&draft){
   const unscanned=notScanned(draft),ok=canPost(draft)&&online&&!posting
-  const hint=unscanned.length?'Count or confirm 0 for every item on record first.':!draft.lines.length?'Count at least one item first.':''
+  const hint=unscanned.length?'Count or confirm 0 for every item on record first.':!draft.lines.length?'Count at least one item first.':draft.lines.some(l=>l.stale)?'Recount the items whose stock changed first.':''
   return <div>
    <PageHeader title="Review count" description={draft.locationLabel+' · '+plural(draft.lines.length,'item','items')+' · Compared with stock at '+formatTime(draft.startedAt)+', when the count started'} actions={<button type="button" className={buttonClass('outline')} onClick={()=>{setBanner('');setReviewing(false)}}><Icon name="left"/>Back to counting</button>}/>
    {!online&&<Alert tone="warning" live className="mb-3">You're offline. Your count is saved on this phone. Post it when you're back online. Nothing posts by itself.</Alert>}
@@ -254,7 +254,7 @@ export function Count(){
       {draft.lines.map(l=>{
        const cut=l.label.lastIndexOf(' · '),title=cut>0?l.label.slice(0,cut):l.label,sku=cut>0?l.label.slice(cut+3):''
        return <li key={l.item} className={cn('flex min-h-14 items-center justify-between gap-3 border-b border-line px-1 py-2 transition-colors duration-300',flash===l.item&&'bg-green-50')}>
-        <span className="min-w-0"><b className="block text-[14px]">{title}</b>{sku&&<span className="font-mono text-[12.5px] text-muted">{sku}</span>}</span>
+        <span className="min-w-0"><b className="block text-[14px]">{title}</b>{sku&&<span className="font-mono text-[12.5px] text-muted">{sku}</span>}{l.stale&&<span className="block text-[13px] text-amber-800">Stock changed: count it again</span>}</span>
         {editing===l.item
          ?<input autoFocus type="text" inputMode="numeric" min={0} aria-label={'New count for '+l.label} value={editValue} onChange={e=>setEditValue(e.target.value)} onFocus={e=>e.target.select()} onBlur={()=>commit(l.item)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();commit(l.item)}if(e.key==='Escape'){editingRef.current=null;setEditing(null)}}} className="field !w-24 text-center font-mono"/>
          :<button type="button" aria-label={'Count for '+l.label+': '+l.counted} onClick={()=>startEdit(l.item,l.counted)} className={buttonClass('outline','md','min-h-11 min-w-14 font-mono text-[16px]')}>{l.counted}</button>}
