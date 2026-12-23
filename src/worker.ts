@@ -240,7 +240,7 @@ function activityFilter(p:z.infer<typeof activityQuery>,admin:boolean){
  else if(p.person==='system')w.push(sql`a.actor is null and a.action='retention.run'`)
  else if(p.person)w.push(sql`a.actor=${p.person}`)
  if(p.type)w.push(sql`(${sql.join(activityTypes[p.type].map(pat),sql` or `)})`)
- if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
+ if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or lower(a.details->>'asset')=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
  if(p.q){const x=p.q.toLowerCase(),has=(e:ReturnType<typeof sql>)=>sql`strpos(lower(${e}),${x})>0`
   const hit=[has(sql`s.name`),has(sql`case t.kind when 'item' then concat_ws(' ',t.data->>'name',t.data->>'sku',t.data->>'size') when 'location' then concat_ws(' ',t.data->>'name',t.data->>'code') when 'asset' then t.data->>'tag' when 'request' then 'R-'||upper(right(replace(t.id::text,'-',''),4)) when 'order' then 'PO-'||upper(right(replace(t.id::text,'-',''),4)) end`)]
   if(admin)hit.push(has(sql`s.email`))
@@ -325,7 +325,7 @@ app.post('/api/staff/movements',async c=>{
    for(const at of [b.location,b.destination].sort())await updateBalance(tx,b.item,at,at===b.location?a:-a,0)
   }else await updateBalance(tx,b.item,b.location,a,i)
   await tx.execute(sql`insert into inventory.movements(id,item,location,destination,employee,actor,kind,quantity,details) values(${b.id},${b.item},${b.location},${b.destination??null},${b.employee??null},${s.id},${b.kind},${b.quantity},${j({reason:b.reason,condition:b.condition,terms:b.terms,signature:b.signature,accepted:b.accepted,order:b.order,request:b.request,asset:b.asset})}::jsonb)`)
-  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset})
+  await audit(tx,s,'stock.'+b.kind,b.id,{item:b.item.toLowerCase(),location:b.location.toLowerCase(),destination:b.destination?.toLowerCase(),quantity:b.quantity,request:b.request,order:b.order,asset:b.asset?.toLowerCase()})
  })
  return c.json({ok:true})
 })

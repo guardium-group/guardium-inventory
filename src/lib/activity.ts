@@ -15,7 +15,12 @@ export function describeChange(kind:string,before:Record<string,unknown>|null,af
   const b=old[field],a=after[field]
   if((plain(b)||b===undefined)&&(plain(a)||a===undefined)&&(b!==undefined||a!==undefined)&&(Array.isArray(b)||Array.isArray(a)))return {field,...diff((b as unknown[]|undefined)??[],(a as unknown[]|undefined)??[])}
   return {field,...(b!==undefined&&{before:b}),...(a!==undefined&&{after:a})}
- })
+ }).filter(c=>!(c.added&&!c.added.length&&c.removed&&!c.removed.length))
+}
+
+/** The movements that belong in one record's History. Asset ids may be logged in either case. */
+export function recordMovements<M extends {item:string;location:string;destination:string|null;details:Record<string,any>|null}>(kind:'item'|'location'|'asset',id:string,movements:M[]):M[]{
+ return movements.filter(m=>kind==='item'?m.item===id:kind==='location'?m.location===id||m.destination===id:String(m.details?.asset??'').toLowerCase()===id.toLowerCase())
 }
 
 export function describeAccess(before:Access|null,after:Access):Change[]{

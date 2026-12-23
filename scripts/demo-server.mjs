@@ -35,7 +35,7 @@ const describeChange = (kind, before, after) => {
     const b = old[field], a = after[field]
     if ((plain(b) || b === undefined) && (plain(a) || a === undefined) && (b !== undefined || a !== undefined) && (Array.isArray(b) || Array.isArray(a))) return { field, ...arrayDiff(b ?? [], a ?? []) }
     return { field, ...(b !== undefined && { before: b }), ...(a !== undefined && { after: a }) }
-  })
+  }).filter((c) => !(c.added && !c.added.length && c.removed && !c.removed.length))
 }
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
@@ -339,7 +339,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       else if (p.person === 'system') { if (a.actor || a.action !== 'retention.run') return false }
       else if (p.person && a.actor !== p.person) return false
       if (p.type && !actionMatches(a.action, activityTypes[p.type])) return false
-      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record)
+      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination, a.details?.asset?.toLowerCase()].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record)
         || (!a.details && a.action.startsWith('stock.') && m && [m.item, m.location, m.destination].includes(p.record)))) return false
       if (p.q && ![actor?.name, t ? recordText(t) : '', admin ? actor?.email : ''].some((x) => (x ?? '').toLowerCase().includes(p.q))) return false
       const at = Date.parse(a.created_at)
@@ -441,7 +441,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       } else updateBalance(b.item, b.location, a, i)
       const details = JSON.parse(JSON.stringify({ reason: b.reason, condition: b.condition, terms: b.terms, signature: b.signature, accepted: b.accepted, order: b.order, request: b.request, asset: b.asset }))
       state.movements.unshift({ id: b.id, item: b.item, location: b.location, destination: b.destination ?? null, employee: b.employee ?? null, actor: s.id, kind: b.kind, quantity: b.quantity, details, created_at: nowIso() })
-      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item.toLowerCase(), location: b.location.toLowerCase(), destination: b.destination?.toLowerCase(), quantity: b.quantity, request: b.request, order: b.order, asset: b.asset })))
+      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item.toLowerCase(), location: b.location.toLowerCase(), destination: b.destination?.toLowerCase(), quantity: b.quantity, request: b.request, order: b.order, asset: b.asset?.toLowerCase() })))
     })
     return { ok: true }
   })

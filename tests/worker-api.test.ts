@@ -492,6 +492,15 @@ describe('activity endpoint',()=>{
   const [{due}]=await q<{due:Date}>(`select created_at+interval '1 year' due from inventory.audit where id=$1`,[save.id])// Postgres decides, as the day-of-deletion rule does
   expect(save.removableFrom).toBe(due.toISOString())
  })
+ test('View all on an asset finds its stock entry, whatever case the asset id was sent in',async()=>{
+  const sku='SER-'+tag,it=(await api('staff/records/item',{as:S.manager,body:{data:{...widget,name:'Serial '+tag,sku,serialized:true}}})).body.id
+  const asset=(await api('staff/records/asset',{as:S.manager,body:{data:{tag:'AT-'+tag,item:it,serial:'SN'+tag}}})).body.id
+  const res=await api('staff/movements',{as:S.manager,body:{id:uuid(),kind:'receive',item:it,location:R.loc,quantity:1,reason:'Delivery',asset:asset.toUpperCase()}})
+  expect(res.status).toBe(200)
+  const found=await list('record='+asset)
+  expect(found.status).toBe(200)
+  expect(actions(found)).toContain('stock.receive')
+ })
  test('an entry made on 29 February can be removed on 28 February a year on',async()=>{
   const [leap]=await q<{id:string}>(`insert into inventory.audit(actor,action,created_at) values($1,'labels.leap_day','2028-02-29T12:00:00Z') returning id::text`,[S.revoked])
   expect((await list('type=labels&person='+S.revoked)).body.entries.find((e:any)=>e.id===leap.id).removableFrom).toBe('2029-02-28T12:00:00.000Z')
