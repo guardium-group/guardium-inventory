@@ -113,6 +113,68 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+
+ // Result panels: item (Codes), bin, pre-filled movement, asset, and Open record from Activity.
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'bars',value:'UNI-LSS-M'}]))
+  try{
+   const {context,page}=await open(browser)
+   await sheet(page).getByRole('heading',{name:'Black long-sleeve shirt'}).waitFor({timeout:20000})
+   const codes=sheet(page).locator('section').filter({has:page.getByRole('heading',{name:'Codes'})})
+   await codes.getByText('4006381333931').waitFor()
+   await codes.getByText('Label value (SKU)').waitFor()
+   console.log('✓ item panel shows Codes with the barcode')
+   await sheet(page).getByRole('button',{name:'Record a movement'}).click()
+   await page.getByRole('heading',{name:'Movements',level:1}).waitFor()
+   const sku=page.getByLabel('SKU'),loc=page.getByLabel('Location')
+   assert.equal(await sku.locator('option:checked').innerText().then(t=>t.includes('UNI-LSS-M')||t.includes('Black long-sleeve shirt')),true,'SKU preselected')
+   assert.notEqual(await loc.inputValue(),'','location preselected')
+   assert.match(await loc.locator('option:checked').innerText(),/Shelf C|Shelf B|Main room|Bin/)
+   console.log('✓ movement opens pre-filled from the item panel')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))
+  try{
+   const {context,page}=await open(browser)
+   const d=sheet(page)
+   await d.getByText('Location · B-02').waitFor({timeout:20000})
+   await d.getByText('In this bin').waitFor()
+   await d.getByText('Print label').waitFor()
+   await d.getByRole('link',{name:'View in catalogue'}).click()
+   await page.getByRole('heading',{name:'Catalogue',level:1}).waitFor()
+   assert.match(page.url(),/location=/)
+   assert.equal(await page.getByLabel('Location').first().locator('option:checked').innerText(),'Bin 2','catalogue filtered to Bin 2')
+   console.log('✓ bin panel lists items; View in catalogue filters')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser)
+   await page.getByLabel('Code').fill('rh-001');await page.getByLabel('Code').press('Enter')
+   const d=sheet(page)
+   await d.getByText('Asset · RH-001').waitFor()
+   await d.getByText('At Main room').waitFor()
+   await d.getByText('History').waitFor()
+   console.log('✓ asset panel')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ {
+  const browser=await chromium.launch({channel:'chrome',args:['--use-fake-device-for-media-stream']})
+  try{
+   const {context,page}=await open(browser,'/#/activity')
+   await page.getByRole('heading',{name:'Activity',level:1}).waitFor()
+   await page.locator('main li').filter({hasText:'Bin 2'}).first().click()
+   await sheet(page).getByRole('button',{name:'Open record'}).click()
+   await sheet(page).getByText('Location · B-02').waitFor()
+   console.log('✓ Open record shows the location panel')
+   await context.close()
+  }finally{await browser.close()}
+ }
  console.log('Scan journeys passed.')
 }finally{await rm(dir,{recursive:true,force:true});await new Promise(r=>demo.server.close(r))}
 process.exit(0)

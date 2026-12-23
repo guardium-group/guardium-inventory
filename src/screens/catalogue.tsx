@@ -3,13 +3,13 @@ import {DropdownMenu} from 'radix-ui'
 import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
 import {can} from '../app/nav'
-import {href,replaceParams} from '../app/router'
+import {replaceParams} from '../app/router'
 import {buttonClass,cn} from '../ui'
 import {Icon} from '../components/icons'
-import {History} from '../components/history'
+import {ItemPanel} from '../components/record-panels'
 import {StatusBadge} from '../components/ui/badge'
-import {Sheet,SheetSection} from '../components/ui/sheet'
-import {Alert,EmptyState,FilterSelect,KeyValue,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
+import {Sheet} from '../components/ui/sheet'
+import {Alert,EmptyState,FilterSelect,PageHeader,SearchInput,SectionTabs,Segmented,SkeletonRows} from '../components/ui/kit'
 import {Editor,EditorForm} from '../workspace'
 import {labelText,printLabel} from '../lib/labels'
 import {normaliseCode} from '../lib/scan/codes'
@@ -111,17 +111,7 @@ export function Catalogue({params}:{params:URLSearchParams}){
    </>}
    <p className="border-t border-line px-4 py-2.5 text-[12.5px] text-muted">{items.length} SKUs · {items.filter(x=>x.low).length} low · {items.filter(x=>x.available<=0).length} out · {items.reduce((n,x)=>n+x.inspection,0)} units in inspection{shown.length!==items.length?` · showing ${shown.length}`:''}</p>
   </section>
-  {open&&<Sheet open onOpenChange={o=>{if(!o)set({id:null})}} label={'Item '+labelText(open.item)} title={open.item.data.name} chip={<><Icon name="tag" className="size-3.5"/>{open.item.data.sku}</>} badge={<StatusBadge value={open.status}/>} subtitle={[open.item.data.size,open.item.data.category,open.item.data.manufacturer].filter(Boolean).join(' · ')}
-   header={<div className="mt-3 grid grid-cols-3 gap-2">{[['Available',open.available],['Inspection',open.inspection],['Threshold',Number(open.item.data.threshold)||0]].map(([k,v])=><div key={k} className="rounded-lg bg-paper px-3 py-2"><p className="text-[12px] text-muted">{k}</p><p className="font-display text-[22px] font-extrabold num">{v}</p></div>)}</div>}
-   footer={<><button type="button" className={buttonClass('outline')} onClick={()=>print(open.item)}><Icon name="printer"/>Print label</button>{inventory&&<button type="button" className={buttonClass('primary')} onClick={()=>set({edit:open.item.id,id:null})}><Icon name="edit"/>Edit item</button>}</>}>
-   <SheetSection label="By location" aside="Available · inspection">
-    {(()=>{const all=itemBalances(open.item.id,stock,rows);return all.length===0?<p className="text-[14px] text-muted">No stock recorded at any location.</p>:<ul className="divide-y divide-line">{all.map(b=><li key={b.location} className="flex min-h-10 items-center justify-between gap-3 text-[14px]"><span>{b.name}{b.kind!=='location'&&<span className="ml-2 text-[12px] text-muted">site</span>}</span><span className="num">{b.available} · {b.inspection}</span></li>)}</ul>})()}
-    {open.inspection>0&&inventory&&<p className="mt-2 text-[13px] text-muted">Clear or discard inspected returns from <a className="font-bold text-ink underline-offset-4 hover:underline" href={href('movements')}>Movements</a>.</p>}
-   </SheetSection>
-   <SheetSection label="Details"><KeyValue rows={[['SKU',<span className="font-mono text-[13px]">{open.item.data.sku}</span>],['Request form',open.item.data.requestable?'Available to employees':'Hidden'],['Tracking',open.item.data.serialized?'Individual assets':'Quantity']]}/></SheetSection>
-   {open.item.data.serialized&&<SheetSection label="Assets">{rows.filter(r=>r.kind==='asset'&&r.data.item===open.item.id).map(a=><div key={a.id} className="flex min-h-10 items-center justify-between text-[14px]"><span className="font-mono">{a.data.tag}</span><StatusBadge value={a.data.status==='available'?'ok':a.data.status==='inspection'?'inspection':'open'} label={a.data.status||'new'}/></div>)}</SheetSection>}
-   <History recordId={open.item.id} kind="item"/>
-  </Sheet>}
+  {open&&<ItemPanel item={open.item} onClose={()=>set({id:null})} footer={<><button type="button" className={buttonClass('outline')} onClick={()=>print(open.item)}><Icon name="printer"/>Print label</button>{inventory&&<button type="button" className={buttonClass('primary')} onClick={()=>set({edit:open.item.id,id:null})}><Icon name="edit"/>Edit item</button>}</>}/>}
   {editing&&inventory&&<Sheet open onOpenChange={o=>{if(!o)set({edit:null})}} title={editingItem?'Edit '+editingItem.data.name:'Add item'} chip={<><Icon name="package" className="size-3.5"/>{editingItem?editingItem.data.sku:'New SKU'}</>} label={editingItem?'Edit item':'Add item'}>
    <div className="px-5 py-4"><EditorForm kind="item" staff={staff} api={api} rows={rows} save={save} editing={editingItem} onDone={()=>set({edit:null})}/></div>
   </Sheet>}

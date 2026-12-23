@@ -1,6 +1,6 @@
 import {Fragment,useCallback,useEffect,useRef,useState} from 'react'
 import {useWorkspace} from '../app/workspace-data'
-import {can} from '../app/nav'
+import {can,openTarget} from '../app/nav'
 import {navigate,replaceParams} from '../app/router'
 import {buttonClass,cn} from '../ui'
 import {Icon,type IconName} from '../components/icons'
@@ -150,12 +150,13 @@ export function Activity({params}:{params:URLSearchParams}){
 }
 
 function EntrySheet({entry:e,name,lines,hasChanges,fallback,canHold,holding,onHold,onClose}:{entry:Entry;name:(a:Actor)=>string;lines:string[];hasChanges:boolean;fallback:string;canHold:boolean;holding:boolean;onHold:()=>void;onClose:()=>void}){
+ const {staff}=useWorkspace(),target=e.record?openTarget(e.record.kind,e.record.id,staff):null
  const who=name(e.actor),action=actionLabel(e.action,e.details)
  const detailed=e.details!==null&&e.details!==undefined
  return <Sheet open onOpenChange={o=>{if(!o)onClose()}} label={'Activity entry '+e.id} title={e.record?.label||action} chip={<><Icon name="clock" className="size-3.5"/>{action}</>}
   subtitle={<span className="flex items-center gap-2"><Avatar name={who} className="size-5 text-[9px]"/>{who} · {formatDateTime(e.at)}</span>}
   footer={<>{canHold?<button type="button" disabled={holding} className={buttonClass('outline')} onClick={onHold}>{e.hold?'Release hold':'Hold entry'}</button>:<span/>}
-   {e.record?.kind==='item'?<button type="button" className={buttonClass('primary')} onClick={()=>navigate('catalogue',{id:e.record!.id})}>Open record</button>:<button type="button" className={buttonClass('ghost')} onClick={onClose}>Close</button>}</>}>
+   {target?<button type="button" className={buttonClass('primary')} onClick={()=>navigate(target.section,target.params)}>Open record</button>:<button type="button" className={buttonClass('ghost')} onClick={onClose}>Close</button>}</>}>
   <SheetSection label="What changed">
    {!detailed?<p className="text-[14px] text-muted">No detail recorded</p>
    :hasChanges?(lines.length===0?<p className="text-[14px] text-muted">No changes</p>:<ul className="divide-y divide-line">{lines.map((l,i)=><li key={i} className="py-1.5 text-[14px]">{l}</li>)}</ul>)

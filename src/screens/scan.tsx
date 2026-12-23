@@ -1,24 +1,30 @@
 import {useRef,useState,type FormEvent} from 'react'
+import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
-import {navigate,replaceParams} from '../app/router'
+import {can} from '../app/nav'
+import {href,navigate,replaceParams} from '../app/router'
 import {buttonClass,Field,Input} from '../ui'
 import {Icon} from '../components/icons'
 import {Scanner,loadDecoder,PROBLEM,type ScanState} from '../components/scanner'
 import {Sheet} from '../components/ui/sheet'
+import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {normaliseCode} from '../lib/scan/codes'
 import {feedback,primeAudio} from '../lib/scan/feedback'
-import {resolveCode} from '../lib/inventory'
+import {itemBalances,resolveCode} from '../lib/inventory'
+import {labelText,printLabel} from '../lib/labels'
 
-const kindName={item:'Item',location:'Location',asset:'Asset'}
 const open=(code:string)=>replaceParams('scan',{code})
 
 export function Scan({params}:{params:URLSearchParams}){
- const {rows}=useWorkspace()
+ const {rows,stock,staff,notify}=useWorkspace()
  const code=params.get('code')||'',[camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[photoError,setPhotoError]=useState(''),[busy,setBusy]=useState(false)
  const fileRef=useRef<HTMLInputElement>(null)
  const result=code?resolveCode(code,rows):null
  const row=result&&result.kind!=='unknown'?result.row:null
+ const close=()=>replaceParams('scan',{})
+ const print=(r:RecordRow)=>{void printLabel(r.id,labelText(r)).catch(e=>notify('error',(e as Error).message))}
+ const printButton=(r:RecordRow)=><button type="button" className={buttonClass('outline')} onClick={()=>print(r)}><Icon name="printer"/>Print label</button>
  const back=()=>history.length>1?history.back():navigate('overview')
  function find(e:FormEvent){e.preventDefault();const c=normaliseCode(typed);if(c){setPhotoError('');open(c);setTyped('')}}
  async function photo(file:File|undefined){
@@ -62,8 +68,11 @@ export function Scan({params}:{params:URLSearchParams}){
     {photoError&&<Alert tone="error" live className="mt-3">{photoError}</Alert>}
    </div>
   </div>
-  <Sheet open={!!result} onOpenChange={o=>{if(!o)replaceParams('scan',{})}} title={row?String(row.data.name||row.data.tag||row.data.sku||'Record'):'Not recognised'} chip={code} subtitle={row?kindName[row.kind as keyof typeof kindName]:<>Nothing in the inventory matches <span className="font-mono">{code}</span>.</>}>
-   <div className="px-5 py-4 text-[14px] text-muted">{row?'The full result card arrives in the next update.':'Check the code, or type it again.'}</div>
-  </Sheet>
+  {row?.kind==='item'&&<ItemPanel item={row} onClose={close} footer={<>{can(staff,'inventory','issue','purchasing')&&<button type="button" className={buttonClass('primary')} onClick={()=>navigate('movements',{item:row.id,location:itemBalances(row.id,stock,rows).filter(b=>b.kind==='location')[0]?.location})}><Icon name="swap"/>Record a movement</button>}{printButton(row)}</>}/>}
+  {row?.kind==='location'&&<LocationPanel location={row} onClose={close} footer={<>{printButton(row)}<a className={buttonClass('outline')} href={href('catalogue',{location:row.id})}>View in catalogue</a></>}/>}
+  {row?.kind==='asset'&&<AssetPanel asset={row} onClose={close} footer={printButton(row)}/>}
+  {result?.kind==='unknown'&&<Sheet open onOpenChange={o=>{if(!o)close()}} title="Not recognised" chip={code} subtitle={<>Nothing in the inventory matches <span className="font-mono">{code}</span>.</>}>
+   <div className="px-5 py-4 text-[14px] text-muted">Check the code, or type it again.</div>
+  </Sheet>}
  </div>
 }

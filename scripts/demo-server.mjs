@@ -113,6 +113,7 @@ function seedAudit(data) {
   const entries = [
     { actor: null, action: 'request.submitted', record: request.id, details: { created: true, changes: Object.keys(request.data).map((field) => ({ field })) }, created_at: ago(72) },
     { actor: ids.issuer, action: 'stock.receive', record: '00000000-0000-4000-8000-000000000f01', details: { item: cap.id, location: ids.mainRoom, quantity: 12 }, created_at: ago(48) },
+    { actor: ids.manager, action: 'location.save', record: ids.bin2, details: { created: false, changes: [{ field: 'code' }] }, created_at: ago(60) },
     { actor: ids.manager, action: 'item.save', record: cap.id, details: { created: false, changes: [{ field: 'threshold', before: 2, after: 5 }] }, created_at: ago(24) },
     { actor: ids.manager, action: 'employee.save', record: employee.id, details: { created: false, changes: [{ field: 'group' }] }, created_at: ago(2) },
   ]

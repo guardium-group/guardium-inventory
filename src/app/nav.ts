@@ -32,3 +32,9 @@ export function roleLabel(staff:Staff){
  if(p.includes('check'))return 'Field supervisor'
  return 'Staff'
 }
+/** Where "Open record" goes for an activity entry's record kind, or null when there is nowhere the staff member may open it. */
+export function openTarget(kind:string|null,id:string,staff:Staff):{section:string;params:Record<string,string>}|null{
+ const target:Record<string,{section:string;params:Record<string,string>}>={item:{section:'catalogue',params:{id}},location:{section:'scan',params:{code:id}},asset:{section:'scan',params:{code:id}},request:{section:'requests',params:{id}},order:{section:'purchasing',params:{}},employee:{section:'people',params:{id}}}
+ const t=kind?target[kind]:undefined
+ return t&&sections.find(s=>s.id===t.section)!.visible(staff)?t:null
+}

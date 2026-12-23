@@ -49,7 +49,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
   {section.id==='scan'&&<Scan params={route.params}/>}
   {section.id==='requests'&&<Requests params={route.params}/>}
   {section.id==='people'&&<People params={route.params}/>}
-  {section.id==='movements'&&<Movements/>}
+  {section.id==='movements'&&<Movements params={route.params}/>}
   {section.id==='sites'&&<Sites/>}
   {section.id==='purchasing'&&<Purchasing/>}
   {section.id==='reports'&&<Reports/>}
@@ -59,13 +59,13 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
 }
 function useProps():WorkflowProps{const {staff,api,rows,save}=useWorkspace();return {staff,api,rows,save}}
 
-function Movements(){
+function Movements({params}:{params:URLSearchParams}){
  const props=useProps(),{movements,movementAccess,rows,status}=useWorkspace()
  const label=(id:string|null)=>id?rows.find(r=>r.id===id)?.data.name||rows.find(r=>r.id===id)?.data.tag||'Unavailable record':''
  return <>
   <PageHeader title="Movements" description="Receive, issue, return, count and transfer stock. Every movement is recorded in the ledger."/>
   <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-   <Movement {...props}/>
+   <Movement key={(params.get('item')||'')+':'+(params.get('location')||'')} {...props} preset={{item:params.get('item')||undefined,location:params.get('location')||undefined}}/>
    {movementAccess&&<Panel title="Movement history" count={movements.length} id="history-h">
     {status==='loading'?<SkeletonRows/>:movements.length===0?<EmptyState icon="swap" title="No movements yet">Posted movements appear here, newest first.</EmptyState>:
     <ul className="divide-y divide-line">{movements.slice(0,100).map((h:MovementRow)=><li key={h.id} className="px-4 py-2.5 text-[14px]">
