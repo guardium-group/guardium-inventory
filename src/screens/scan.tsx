@@ -10,9 +10,9 @@ import {Sheet} from '../components/ui/sheet'
 import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
-import {ConfirmDialog} from '../components/confirm-dialog'
-import {Count,discardDraft,readDraft,savedAt} from './count'
-import type {CountDraft} from '../lib/scan/count'
+import {Count,countBanner} from './count'
+import {SavedListBanner} from '../components/scan-list'
+import {listKey} from '../lib/scan/list-store'
 import {normaliseCode} from '../lib/scan/codes'
 import {recordLabel} from '../lib/activity'
 import {feedback,primeAudio} from '../lib/scan/feedback'
@@ -72,7 +72,7 @@ function ScanHome({params}:{params:URLSearchParams}){
  return <div onPointerDown={primeAudio}>
   <PageHeader title="Scan" description="Scan a label or a product barcode, or type the code." actions={<button type="button" onClick={back} className={buttonClass('outline')}><Icon name="left"/>Back</button>}/>
   <JobBar/>
-  <DraftBanner/>
+  <SavedListBanner storageKey={listKey.count(staff.id)} job="count" describe={countBanner}/>
   <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
    <div>
     {camera==='blocked'&&<>
@@ -126,17 +126,4 @@ function JobBar(){
  const {staff}=useWorkspace()
  if(!can(staff,'inventory'))return null
  return <div className="mb-4 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button></div>
-}
-
-/** A count saved on this phone that was never posted. Read on mount, so it is read again on return from the count. */
-function DraftBanner(){
- const {staff}=useWorkspace()
- const [draft,setDraft]=useState<CountDraft|null>(null),[confirming,setConfirming]=useState(false)
- useEffect(()=>{let live=true;void readDraft(staff.id).then(d=>{if(live)setDraft(d??null)});return()=>{live=false}},[staff.id])
- if(!draft)return null
- const n=draft.lines.length
- return <>
-  <Alert tone="info" className="mb-4" title={draft.pending?'Counting '+draft.locationLabel+' may already have posted':'Counting '+draft.locationLabel+" isn't finished"} action={<span className="flex gap-2"><button type="button" className={buttonClass('primary','sm','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}>Continue</button><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>setConfirming(true)}>Discard</button></span>}>{n+(n===1?' line':' lines')} · {draft.pending?'sent '+savedAt(draft.sentAt??draft.startedAt)+', no answer yet':'saved on this phone '+savedAt(draft.startedAt)}</Alert>
-  {confirming&&<ConfirmDialog title="Discard this count?" body={draft.pending?'This count may already have posted. Discarding removes it from this phone only.':'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);void discardDraft(staff.id).then(()=>setDraft(null))}}/>}
- </>
 }

@@ -10,6 +10,7 @@ import {primeAudio} from '../lib/scan/feedback'
 import {useWorkspace} from './workspace-data'
 import {formatTime} from '../lib/inventory'
 import {local} from '../offline'
+import {listKey} from '../lib/scan/list-store'
 import {buttonClass} from '../ui'
 
 const groups:Section['group'][]=['Work','Stock','Field','Admin']
@@ -53,7 +54,7 @@ export function Shell({active,title,counts,onSignOut,children}:{active:string;ti
  // Warn before signing out with site checks or a saved count that only exist on this device.
  const requestSignOut=async()=>{
   const queue=await local<unknown[]>('checks:'+staff.id).catch(()=>undefined)
-  const count=await local<{locationLabel:string}>('scan-draft:'+staff.id).catch(()=>undefined)
+  const count=await local<{locationLabel:string}>(listKey.count(staff.id)).catch(()=>undefined)
   if(queue?.length||count){setDrawer(false);setUnsynced(queue?.length??0);setCountPlace(count?(count.locationLabel||'a location'):'')}else onSignOut()
  }
  const closeWarning=()=>{setUnsynced(0);setCountPlace('')}
