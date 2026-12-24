@@ -22,7 +22,7 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 **Scan page (3.1).** The job bar shows **Count** (inventory) and **Receive** (inventory or purchasing). Each list saved on the phone has its own banner with Continue and Discard: a count, a delivery, or both. A list that was sent with no answer says it "may already have posted".
 
 **Start (3.2), at `#/scan?job=receive`.**
-- One `refresh()` loads orders and stock. If it fails: "Couldn't load the open orders. Check your signal and try again." Nothing starts. Starting needs signal; carrying on doesn't.
+- One `refresh()` loads orders and stock. If it fails: "Couldn't load the open orders. Check your signal and try again." Nothing starts. If the refresh shows the picked order is now closed: "<PO> is closed now. Pick another order." Starting needs signal; carrying on doesn't.
 - **The order list** shows open orders (`closed_at` null), newest first. Each reads "PO-7F3A · Northline Uniforms", then "5 lines · 6 of 54 units received · ordered 18 Dec", with a status badge (Open or Partly received).
 - **Search** matches the order number shown in the app (`shortId('PO',id)`), the first 8 characters of the id (the number on order PDFs printed before this release), and the supplier name. Matching ignores case.
 - **No purchase order** shows only to staff with inventory: "Inventory staff only: deliveries without an order, and extras beyond one."
@@ -30,7 +30,7 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 **Receiving (3.3–3.6).**
 - **Header:** "Receiving PO-7F3A · Northline Uniforms", or "Receiving a delivery" without an order. Under it: "started 10:02 · saved on this phone".
 - **The bin bar** shows "Into Bin 3 · A-03" with Change, or "No bin yet" with Choose a bin. **Choose a bin** opens the same location sheet Count uses.
-- **A bin label** (a location record) sets the current bin. If the list already has lines, a toast says "Now receiving into Bin 4 · A-04". A site's code is refused: "Deliveries to a site are recorded with Record a movement."
+- **A bin label** (a location record) sets the current bin. If the list already has lines, the app's usual toast (at the top of the screen; the storyboard drew it at the bottom) says "Now receiving into Bin 4 · A-04". Sites have no labels, so a site can't be scanned; the server still refuses one (§4).
 - **An item scan** adds 1 to the (item, current bin) line, creating it if needed, and flashes it. Tap the figure to type a quantity from 1 to 1,000,000. 0 removes the line. Empty cancels.
 - **Refused with a problem sound, nothing added:**
   - an item before any bin: "Scan a bin label first, so the app knows where <item> goes.";
@@ -171,6 +171,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
    - without an order, by inventory: stock up, reason "Delivery received", reference stored, one `receive.post`;
    - partial then full receipt: status `partial`, then `received` with `closed_at`;
    - over-receipt, including after a single-movement receipt in between: 409 `over_receipt` with `received`, nothing written;
+   - an order listing an item twice stays partly received until the total arrives, through either route;
    - off the order: 400. A closed order: 409 `order_closed`;
    - purchasing-only without an order: 403; with an order: 200. Inventory-only with an order: 200;
    - 403 for staff with neither permission;
@@ -182,7 +183,6 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
    - inventory staff read orders and suppliers;
    - the single route lets inventory receive against an order;
    - Activity search by reference; an item's and a bin's "View all" find the receipt;
-   - the route guard list.
 5. **Wording:** the activity summary and label; History lines for item and location; order search matches the short number, the old 8 characters and the supplier.
 6. **Browser journeys** (new `tests/browser-receive.mjs`):
    1. who sees Receive;
