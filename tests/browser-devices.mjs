@@ -137,7 +137,7 @@ try{
    if(shots)await page.screenshot({path:`${shots}/${width}x${height}-panel-print-labels.png`})
    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})
   }
-  // Count screens (click-driven, as the issuer, who has inventory). Each size starts with a fresh context, so no saved count.
+  // Count and Receive screens (click-driven, as the issuer, who has inventory). Each size starts with a fresh context and a reset demo.
   {
    await page.goto(demo.url+'/__demo?role=issuer')
    await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
@@ -205,9 +205,51 @@ try{
    await page.getByText('Not scanned · on record here').waitFor()
    await page.locator('li',{hasText:'UNI-JKT-XL'}).waitFor()
    await verify('review with not-scanned row')
+   // Receive: start, no bin, the bin list, receiving, the order tab, review, the over-receipt conflict, posted.
+   const PO='PO-'+ids.order.replace(/-/g,'').slice(-4).toUpperCase()
+   await page.goto(demo.url+'/#/scan?job=receive')
+   const order=page.getByRole('button',{name:new RegExp(PO)})
+   await order.waitFor()
+   await page.waitForLoadState('networkidle')
+   await verify('receive start')
+   await order.click()
+   await page.getByText('No bin yet').waitFor()
+   await verify('receive no bin')
+   await page.getByRole('button',{name:'Choose a bin'}).click()
+   const bins=page.getByRole('dialog',{name:'Choose a bin'})
+   await bins.getByLabel('Search locations').fill('Bin 2')
+   await bins.getByRole('button',{name:/Bin 2/}).waitFor()
+   await verify('receive bin list',bins)
+   await bins.getByRole('button',{name:/Bin 2/}).click()
+   await page.getByText('Into Bin 2 · B-02',{exact:true}).waitFor()
+   await code('UNI-SWT-L');await code('UNI-SWT-L');await code('B-04');await code('UNI-CAP-OS')
+   await page.getByText('2 bins · 3 units').waitFor()
+   await verify('receiving')
+   await page.getByRole('button',{name:/^Order · /}).click()
+   await page.getByRole('row',{name:/Black sweater · L/}).waitFor()
+   await verify('receive order tab')
+   await page.getByRole('button',{name:'This delivery'}).click()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review delivery',level:1}).waitFor()
+   await page.getByLabel('Packing slip or delivery note').fill('PS-5531')
+   await verify('receive review')
+   // Someone else received 9 sweaters meanwhile: only 1 more fits, and this list holds 2.
+   demo.state.records.find(r=>r.id===ids.order).data.received={[ids.sku['UNI-SWT-L']]:9}
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText(/^Someone received part of /).waitFor()
+   await verify('receive conflict')
+   await page.getByRole('button',{name:'Back to receiving'}).click()
+   await page.getByRole('button',{name:/^Quantity for .*UNI-SWT-L in B-02: 2$/}).click()
+   const q=page.getByRole('textbox',{name:/^New quantity for .*UNI-SWT-L in B-02$/})
+   await q.fill('1');await q.press('Enter')
+   await page.getByRole('button',{name:/^Quantity for .*UNI-SWT-L in B-02: 1$/}).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByRole('heading',{name:'Delivery received',level:1}).waitFor()
+   await verify('receive posted')
   }
   await context.close()
-  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels + print labels + 7 count screens, ${desktopNav?'sidebar':'drawer'} nav`)
+  console.log(`${failures.length?'…':'✓'} ${tag}: ${screens.length} screens, 2 public pages, ${panels.length} panels + print labels + 7 count screens + 8 receive screens, ${desktopNav?'sidebar':'drawer'} nav`)
  }
 
  // Permission-filtered navigation and stock visibility.
