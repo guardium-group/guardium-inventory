@@ -40,7 +40,7 @@ function overText(d:ReceiveDraft){
  const over=overItems(d),head='Someone received part of '+(d.order?.number??'the order')+' while you were working. Nothing was posted. '
  if(over.length!==1)return head+over.length+' items no longer fit. Change the marked lines, then post again.'
  const o=over[0]
- return head+split(o.label).title+': '+o.received+' of '+o.ordered+' now received, so only '+o.fits+' more fit. Change the marked lines, then post again.'
+ return head+split(o.label).title+': '+o.received+' of '+o.ordered+' now received, so '+(o.fits>0?'only '+o.fits+' more fit':'no more fit')+'. Change the marked lines, then post again.'
 }
 /** "This delivery: 38 units on 3 of 5 lines. After posting, 2 lines still to come: Sweater · XL (6), Jacket · XL (4)." */
 function orderSummary(d:ReceiveDraft){
@@ -91,7 +91,7 @@ export function Receive(){
  // Saves to the phone; a failure shows a warning until the next save works.
  const save=(next:ReceiveDraft)=>saveList(key,next).then(ok=>{setSaveFailed(!ok);return ok})
  function put(next:ReceiveDraft){draftRef.current=next;setDraft(next);return save(next)}
- function update(change:(d:ReceiveDraft)=>ReceiveDraft){const d=draftRef.current;if(d)void put(change(d))}
+ function update(change:(d:ReceiveDraft)=>ReceiveDraft){const d=draftRef.current;if(d&&!d.pending)void put(change(d))}
  const problem=(text:string)=>{feedback('problem');setNotice(text)}
 
  async function begin(order:RecordRow|null){
@@ -114,7 +114,7 @@ export function Receive(){
   finally{startingRef.current=false;setStarting(false)}
  }
  function scanItem(item:RecordRow){
-  const d=draftRef.current;if(!d)return
+  const d=draftRef.current;if(!d||d.pending)return
   const label=skuLabel(item),r=addScan(d,item.id.toLowerCase(),label,()=>crypto.randomUUID())
   if(!r.ok){
    if(r.reason==='no-bin')return problem('Scan a bin label first, so the app knows where '+split(label).title+' goes.')
@@ -126,7 +126,7 @@ export function Receive(){
  }
  function pickBin(place:RecordRow){
   setChoosing(false)
-  const d=draftRef.current;if(!d||d.bin===place.id)return
+  const d=draftRef.current;if(!d||d.pending||d.bin===place.id)return
   const bin=toBin(place)
   void put(setBin(d,bin));feedback('good')
   if(d.lines.length)notify('success','Now receiving into '+binLabel(bin))
@@ -144,6 +144,7 @@ export function Receive(){
   checkingRef.current=true;setChecking(true)
   try{
    const got=await refresh().catch(()=>({} as {rows?:RecordRow[]}))
+   if(!draftRef.current||draftRef.current.pending)return // posted or locked while checking: leave it alone
    if(!got.rows)return problem("Couldn't check this code. Check your signal and try again.")
    const r=resolveCode(c,got.rows)
    if(r.kind!=='unknown')return act(r,got.rows)
@@ -166,7 +167,7 @@ export function Receive(){
   if(editingRef.current!==id)return
   editingRef.current=null;setEditing(null)
   const text=editValue.trim(),n=Number(text),d=draftRef.current
-  if(!text||!d)return // empty cancels: nothing changes
+  if(!text||!d||d.pending)return // empty cancels: nothing changes; a locked list never changes
   if(!Number.isInteger(n)||n<0||n>1_000_000)return notify('error','Enter a whole number from 0 to 1,000,000.')
   const r=setQuantity(d,id,n)
   if(!r.ok)return problem(overMessage(d,d.lines.find(l=>l.id===id)?.label??'',r.fits)) // the line keeps its old figure
@@ -185,11 +186,11 @@ export function Receive(){
     void refresh().catch(()=>undefined) // in the background: a slow reload must not hold back the Posted screen
    }else if(out.kind==='refused'){
     // Nothing was written, so the list unlocks. The message is on the review screen, also when the locked view was showing.
+    setReviewing(true)
     const e=out.error,cur=clearPending(draftRef.current??d)
     if(e.code==='over_receipt'&&e.received){const next=applyOrderConflict(cur,e.received);await put(next);setBanner(overText(next))}
     else if(e.code==='order_closed'){await put(cur);setClosed(true);setBanner((cur.order?.number??'The order')+' was closed while you were working. Nothing was posted.')}
     else{await put(cur);setBanner(e.message)}
-    setReviewing(true)
    }
   }finally{postingRef.current=false;setPosting(false)}
  }
@@ -216,7 +217,7 @@ export function Receive(){
   return <div>
    <PageHeader title="Delivery received"/>
    <Alert tone="success" live>{postedText(done)}</Alert>
-   <ul className="mt-4">{done.answer.posted.map(p=>{const l=done.draft.lines.find(x=>x.id===p.id),b=done.draft.bins[p.location]
+   <ul className="mt-4">{(done.answer.posted??[]).map(p=>{const l=done.draft.lines.find(x=>x.id===p.id),b=done.draft.bins[p.location]
     return <li key={p.id} className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-1 py-2 text-[14px]"><span className="min-w-0 font-semibold">{split(l?.label??'An item').title+' → '+(b?binShort(b):'a location')}</span><span className="shrink-0 font-mono text-[13.5px]">+{p.quantity}</span></li>})}</ul>
    <p className="mt-3 text-[13.5px] text-muted">{'Reason '+reason+(reference?' · '+reference:'')+'. '+(o&&!canSeeMovements(staff)?'Recorded on '+o.number+'.':'Recorded in Movements.')}</p>
    <div className="mt-5 flex flex-wrap gap-2">
@@ -269,10 +270,10 @@ export function Receive(){
     actions={<button type="button" disabled={posting} className={buttonClass('outline')} onClick={()=>{setBanner('');setClosed(false);setReviewing(false)}}><Icon name="left"/>Back to receiving</button>}/>
    {!online&&<Alert tone="warning" live className="mb-3">{OFFLINE}</Alert>}
    {saveWarning}
-   {banner&&<Alert tone="error" live className="mb-3" action={action}>{banner}</Alert>}
+   {banner&&<Alert tone="error" live className="mb-3">{banner}{action&&<div className="mt-2">{action}</div>}</Alert>}
    {linesOf(draft,item=>over.has(item)?onlyFit(item):null)}
    {o&&<p className="mt-4 text-[13.5px]">{orderSummary(draft)}</p>}
-   <div className="mt-4"><Field label="Packing slip or delivery note (optional)"><Input value={draft.reference} maxLength={40} autoComplete="off" spellCheck={false} onChange={e=>{const v=e.target.value;update(d=>({...d,reference:v}))}}/></Field></div>
+   <div className="mt-4"><Field label="Packing slip or delivery note (optional)"><Input value={draft.reference} disabled={posting} maxLength={40} autoComplete="off" spellCheck={false} onChange={e=>{const v=e.target.value;update(d=>({...d,reference:v}))}}/></Field></div>
    <div className="sticky bottom-0 z-10 mt-3 border-t border-line bg-white py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
     {over.size>0&&<p className="mb-2 text-[13.5px] text-muted">Change the marked lines first.</p>}
     <button type="button" disabled={!ok} className={buttonClass('primary','md','w-full')} onClick={()=>void post()}>Post delivery</button>
@@ -333,7 +334,7 @@ export function Receive(){
     </div>}
     <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-3 border-t border-line bg-white py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
      <span className="text-[14px] font-semibold">{plural(sum.bins,'bin','bins')} · {plural(sum.units,'unit','units')}</span>
-     <button type="button" disabled={!draft.lines.length} className={buttonClass('primary')} onClick={()=>{setNotice('');setReviewing(true)}}>Review</button>
+     <button type="button" disabled={!draft.lines.length||checking} className={buttonClass('primary')} onClick={()=>{setNotice('');setReviewing(true)}}>Review</button>
     </div>
    </div>
   </div>

@@ -46,6 +46,7 @@ async function startOrder(page){
  await page.getByRole('button',{name:new RegExp(PO)}).click()
  await page.getByRole('heading',{name:HEADING,level:1}).waitFor()
 }
+/** On the start list (for example after Receive another delivery): pick the order. */
 async function pickOrder(page){
  await page.getByRole('button',{name:new RegExp(PO)}).click()
  await page.getByRole('heading',{name:HEADING,level:1}).waitFor()
