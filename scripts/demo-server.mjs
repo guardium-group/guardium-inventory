@@ -19,9 +19,17 @@ const stockDelta = (kind, q) => {
     default: return [0, 0]
   }
 }
-const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
+const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post', 'receive.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
 const actionMatches = (action, pats) => pats.some((x) => (x.startsWith('%') ? action.endsWith(x.slice(1)) : x.endsWith('%') ? action.startsWith(x.slice(0, -1)) : action === x))
 const shortId = (prefix, id) => prefix + '-' + id.replace(/-/g, '').slice(-4).toUpperCase()
+// Mirrors src/lib/orders.ts: per item, ids lower-cased; an item listed on two lines is one figure.
+const orderFigures = (data) => {
+  const ordered = {}, received = {}
+  for (const l of data.lines ?? []) { const k = l.item.toLowerCase(); ordered[k] = (ordered[k] ?? 0) + (Number(l.quantity) || 0) }
+  for (const [k, n] of Object.entries(data.received ?? {})) { const id = k.toLowerCase(); received[id] = (received[id] ?? 0) + (Number(n) || 0) }
+  return { ordered, received }
+}
+const orderComplete = (ordered, received) => Object.entries(ordered).every(([item, q]) => (received[item] ?? 0) >= q)
 // Mirrors describeChange in src/lib/activity.ts (a small JS copy: keep the two in step). Values only for item, location, manufacturer, reason and asset
 // (all fields) and order (lines and status); field names for everything else. gps is never listed; plain arrays give {added, removed}.
 const canon = (x) => JSON.stringify(x, (_, y) => (y && typeof y === 'object' && !Array.isArray(y) ? Object.fromEntries(Object.keys(y).sort().map((k) => [k, y[k]])) : y))
@@ -281,7 +289,8 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       || (['item', 'location', 'terms'].includes(k) && can(s, 'issue', 'approve', 'purchasing', 'sites'))
       || (k === 'employee' && can(s, 'approve', 'issue'))
       || (k === 'request' && can(s, 'issue'))
-      || (['site', 'check'].includes(k) && can(s, 'check', 'sites'))).map(([k]) => k)
+      || (['site', 'check'].includes(k) && can(s, 'check', 'sites'))
+      || (['order', 'supplier'].includes(k) && can(s, 'inventory'))).map(([k]) => k)
     const rows = state.records.filter((r) => kinds.includes(r.kind)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return rows.filter((r) => r.kind === 'site' ? siteAccess(s, r.id) : r.kind === 'check' ? siteAccess(s, r.data.site) : r.kind === 'terms' && !can(s, 'admin') ? r.closed_at === null : true).map((r) => {
       if (r.kind === 'check' && !can(s, 'gps')) { const { gps, ...data } = r.data; return { ...r, data } }
@@ -413,9 +422,9 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       else if (p.person === 'system') { if (a.actor || a.action !== 'retention.run') return false }
       else if (p.person && a.actor !== p.person) return false
       if (p.type && !actionMatches(a.action, activityTypes[p.type])) return false
-      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination, a.details?.asset?.toLowerCase()].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record)
+      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination, a.details?.asset?.toLowerCase()].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record || l.location === p.record)
         || (!a.details && a.action.startsWith('stock.') && m && [m.item, m.location, m.destination].includes(p.record)))) return false
-      if (p.q && ![actor?.name, t ? recordText(t) : '', admin ? actor?.email : ''].some((x) => (x ?? '').toLowerCase().includes(p.q))) return false
+      if (p.q && ![actor?.name, t ? recordText(t) : '', admin ? actor?.email : '', a.details?.reference].some((x) => (x ?? '').toLowerCase().includes(p.q))) return false
       const at = Date.parse(a.created_at)
       return !(p.from !== undefined && at < p.from) && !(p.to !== undefined && at >= p.to) && !(p.before !== undefined && a.id >= p.before)
     }).sort((x, y) => y.a.id - x.a.id).slice(0, p.limit)
@@ -460,7 +469,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     }
     if (b.order && b.kind !== 'receive') throw new Fault('Purchase orders only accept receipts')
     const employeeKinds = ['issue', 'return', 'lost', 'damaged']
-    need(s, b.order ? 'purchasing' : employeeKinds.includes(b.kind) ? 'issue' : 'inventory')
+    need(s, ...(b.order ? ['purchasing', 'inventory'] : [employeeKinds.includes(b.kind) ? 'issue' : 'inventory']))
     tx(() => {
       if (!claim(b.id, s, 'movement')) return
       const sk = find(b.item, 'item')
@@ -490,9 +499,10 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       if (b.order) {
         const r = find(b.order, 'order')
         if (b.kind !== 'receive' || r.closed_at) throw new Fault('Order cannot be received', 409)
-        const received = { ...r.data.received, [b.item]: (r.data.received?.[b.item] ?? 0) + b.quantity }
-        if (received[b.item] > r.data.lines.filter((l) => l.item === b.item).reduce((sum, l) => sum + l.quantity, 0)) throw new Fault('Quantity exceeds order', 409)
-        const done = r.data.lines.every((l) => received[l.item] >= l.quantity)
+        const { ordered, received } = orderFigures(r.data), item = b.item.toLowerCase()
+        received[item] = (received[item] ?? 0) + b.quantity
+        if (received[item] > (ordered[item] ?? 0)) throw new Fault('Quantity exceeds order', 409)
+        const done = orderComplete(ordered, received)
         r.data = { ...r.data, received, status: done ? 'received' : 'partial' }
         r.closed_at = done ? nowIso() : null
         r.updated_at = nowIso()
@@ -519,14 +529,13 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     })
     return { ok: true }
   })
-  // Mirrors POST /api/staff/movements/batch in src/worker.ts: a whole stock count at one location, refused if any expected figure is stale.
-  staffRoute('POST', '/api/staff/movements/batch', ({ body }, s) => {
-    need(s, 'inventory')
-    const raw = v.obj(body, 'body')
+  // Mirrors postCount in src/worker.ts.
+  const postCount = (raw, s) => {
     const b = {
-      id: v.uuid(raw.id, 'id').toLowerCase(), kind: v.oneOf(raw.kind, 'kind', ['count']), location: v.uuid(raw.location, 'location').toLowerCase(), startedAt: v.datetime(raw.startedAt, 'startedAt'),
+      id: v.uuid(raw.id, 'id').toLowerCase(), kind: 'count', location: v.uuid(raw.location, 'location').toLowerCase(), startedAt: v.datetime(raw.startedAt, 'startedAt'),
       lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), counted: v.int(l.counted, `lines.${i}.counted`, 0, 1000000), expected: v.int(l.expected, `lines.${i}.expected`, 0, 1000000) } }),
     }
+    need(s, 'inventory')
     if (new Set(b.lines.map((l) => l.item.toLowerCase())).size < b.lines.length || new Set(b.lines.map((l) => l.id.toLowerCase())).size < b.lines.length) throw new Fault('Each item can appear once in a count')
     return tx(() => {
       if (!claim(b.id, s, 'count')) {
@@ -567,6 +576,65 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       audit(s, 'count.post', b.location, { list: b.id, location: b.location.toLowerCase(), startedAt: b.startedAt, increases: posted.filter((p) => p.kind === 'increase').length, decreases: posted.filter((p) => p.kind === 'decrease').length, unchanged, lines: b.lines.map((l) => ({ item: l.item.toLowerCase(), before: l.expected, counted: l.counted })) })
       return { ok: true, posted, unchanged }
     })
+  }
+  // Mirrors postReceive in src/worker.ts.
+  const postReceive = (raw, s) => {
+    const reference = raw.reference === undefined ? undefined : typeof raw.reference === 'string' && raw.reference.trim().length <= 40 ? raw.reference.trim() : bad('reference', 'Too big: expected string to have <=40 characters')
+    const b = {
+      id: v.uuid(raw.id, 'id').toLowerCase(), order: v.opt(v.uuid)(raw.order, 'order')?.toLowerCase(), reference: reference || undefined,
+      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), location: v.uuid(l.location, `lines.${i}.location`).toLowerCase(), quantity: v.int(l.quantity, `lines.${i}.quantity`, 1, 1000000) } }),
+    }
+    if (!b.order && !can(s, 'inventory')) throw new Fault('Receiving without a purchase order needs the inventory permission', 403)
+    if (new Set(b.lines.map((l) => l.id)).size < b.lines.length || new Set(b.lines.map((l) => l.item + ' ' + l.location)).size < b.lines.length) throw new Fault('Each item can appear once per bin')
+    const orderState = (id) => { const r = state.records.find((x) => x.id === id && x.kind === 'order'); return { id, status: String(r?.data.status ?? 'open'), received: orderFigures(r?.data ?? { lines: [] }).received } }
+    const byItemThenPlace = (x, y) => (x.item < y.item ? -1 : x.item > y.item ? 1 : x.location < y.location ? -1 : x.location > y.location ? 1 : 0)
+    return tx(() => {
+      if (!claim(b.id, s, 'receive')) {
+        const entry = state.audit.find((a) => a.action === 'receive.post' && a.details?.list === b.id)
+        const at = (entry?.details.lines ?? []).map((l) => l.item + ' ' + l.location)
+        const posted = state.movements.filter((m) => m.details?.list === b.id).map((m) => ({ id: m.id, item: m.item, location: m.location, quantity: m.quantity }))
+          .sort((x, y) => at.indexOf(x.item + ' ' + x.location) - at.indexOf(y.item + ' ' + y.location))
+        return { replayed: true, posted, ...(b.order ? { order: orderState(b.order) } : {}) }
+      }
+      for (const place of new Set(b.lines.map((l) => l.location))) {
+        const r = state.records.find((x) => x.id === place)
+        if (r?.kind === 'site') throw new Fault('Deliveries to a site are recorded with the movement form')
+        if (r?.kind !== 'location') throw new Fault('Record not found', 404)
+      }
+      const names = new Map()
+      for (const item of [...new Set(b.lines.map((l) => l.item))].sort()) {
+        const sku = find(item, 'item')
+        if (sku.data.serialized) throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be received here`)
+        names.set(item, String(sku.data.name))
+      }
+      let reason = 'Delivery received', order
+      if (b.order) {
+        const r = find(b.order, 'order'), number = shortId('PO', r.id)
+        if (r.closed_at) throw new Fault(`${number} is closed. Nothing was posted.`, 409, { code: 'order_closed' })
+        const { ordered, received } = orderFigures(r.data)
+        for (const [item, name] of names) if (!ordered[item]) throw new Fault(`${name} isn't on ${number}`)
+        const next = { ...received }
+        for (const l of b.lines) next[l.item] = (next[l.item] ?? 0) + l.quantity
+        if ([...names.keys()].some((item) => next[item] > ordered[item])) throw new Fault(`More than is still to come on ${number}. Nothing was posted.`, 409, { code: 'over_receipt', received })
+        const done = orderComplete(ordered, next), status = done ? 'received' : 'partial'
+        r.data = { ...r.data, received: next, status }
+        r.closed_at = done ? nowIso() : null
+        r.updated_at = nowIso()
+        reason = number; order = { id: b.order, status, received: next }
+      }
+      for (const l of [...b.lines].sort(byItemThenPlace)) {
+        updateBalance(l.item, l.location, ...stockDelta('receive', l.quantity))
+        state.movements.unshift({ id: l.id, item: l.item, location: l.location, destination: null, employee: null, actor: s.id, kind: 'receive', quantity: l.quantity, details: { reason, ...(b.reference ? { reference: b.reference } : {}), list: b.id, ...(b.order ? { order: b.order } : {}) }, created_at: nowIso() })
+      }
+      audit(s, 'receive.post', b.order ?? null, { list: b.id, ...(b.order ? { order: b.order } : {}), ...(b.reference ? { reference: b.reference } : {}), units: b.lines.reduce((n, l) => n + l.quantity, 0), bins: new Set(b.lines.map((l) => l.location)).size, lines: b.lines.map((l) => ({ item: l.item, location: l.location, quantity: l.quantity })) })
+      return { ok: true, posted: b.lines.map((l) => ({ id: l.id, item: l.item, location: l.location, quantity: l.quantity })), ...(order ? { order } : {}) }
+    })
+  }
+  // Mirrors POST /api/staff/movements/batch in src/worker.ts: a stock count, or a delivery.
+  staffRoute('POST', '/api/staff/movements/batch', ({ body }, s) => {
+    need(s, 'inventory', 'purchasing')
+    const raw = v.obj(body, 'body')
+    return v.oneOf(raw.kind, 'kind', ['count', 'receive']) === 'count' ? postCount(raw, s) : postReceive(raw, s)
   })
   staffRoute('POST', '/api/staff/labels/printed', ({ body }, s) => {
     need(s, 'inventory', 'issue', 'purchasing', 'sites')

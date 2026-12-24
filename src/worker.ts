@@ -11,6 +11,8 @@ import { describeAccess,describeChange,recordLabel,type Access } from './lib/act
 import { normaliseCode,isLocationCode } from './lib/scan/codes'
 import type { Conflict } from './lib/scan/count'
 import { movementKinds,permissionNames,stockDelta } from './domain'
+import { orderComplete,orderFigures,type OrderData } from './lib/orders'
+import { shortId } from './lib/inventory'
 type Env={SUPABASE_URL:string;SUPABASE_PUBLISHABLE_KEY:string;SUPABASE_SECRET_KEY:string;DATABASE_URL?:string;HYPERDRIVE?:{connectionString:string};TURNSTILE_SITE_KEY:string;TURNSTILE_SECRET:string;RETENTION_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUBLIC_REQUEST_LIMIT?:{limit(options:{key:string}):Promise<{success:boolean}>}}
 type Staff={id:string;superadmin:boolean;permissions:string[];sites:string[]}
 type Row={id:string;kind:string;data:Record<string,any>;created_at:string;updated_at:string;closed_at:string|null}
@@ -191,7 +193,7 @@ app.post('/api/staff/accounts/:id/temporary-password',async c=>{
 
 app.get('/api/staff/records',async c=>{
  const s=c.var.staff
- const kinds=Object.entries(permissions).filter(([k,p])=>can(s,p)||(['item','location','terms'].includes(k)&&can(s,'issue','approve','purchasing','sites'))||(k==='employee'&&can(s,'approve','issue'))||(k==='request'&&can(s,'issue'))||(['site','check'].includes(k)&&can(s,'check','sites'))).map(([k])=>k)
+ const kinds=Object.entries(permissions).filter(([k,p])=>can(s,p)||(['item','location','terms'].includes(k)&&can(s,'issue','approve','purchasing','sites'))||(k==='employee'&&can(s,'approve','issue'))||(k==='request'&&can(s,'issue'))||(['site','check'].includes(k)&&can(s,'check','sites'))||(['order','supplier'].includes(k)&&can(s,'inventory'))).map(([k])=>k)
  const records=await c.var.db.execute<Row>(sql`select * from inventory.records where kind in (select jsonb_array_elements_text(${j(kinds)}::jsonb)) order by updated_at desc`)
  return c.json(records.filter(r=>r.kind==='site'?siteAccess(s,r.id):r.kind==='check'?siteAccess(s,r.data.site):r.kind==='terms'&&!can(s,'admin')?r.closed_at===null:true).map(r=>{
   if(r.kind==='check'&&!can(s,'gps')){const {gps,...data}=r.data;return {...r,data}}
@@ -296,7 +298,7 @@ async function updateBalance(tx:Tx,item:string,at:string,a:number,i:number){
 const movement=z.object({id:uuid,item:uuid,location:uuid,destination:uuid.optional(),employee:uuid.optional(),request:uuid.optional(),order:uuid.optional(),asset:uuid.optional(),kind:z.enum(movementKinds),quantity:qty,reason:short,condition:blank.optional(),signature:short.optional(),terms:uuid.optional(),accepted:z.boolean().optional()})
 app.get('/api/staff/stock',async c=>{need(c.var.staff,'inventory','issue','purchasing','sites');return c.json(await c.var.db.execute(sql`select * from inventory.stock`))})
 app.get('/api/staff/movements',async c=>{need(c.var.staff,'inventory','issue');return c.json(await c.var.db.execute(sql`select m.*, s.name actor_name from inventory.movements m left join inventory.staff s on s.id=m.actor order by m.created_at desc limit 500`))})
-const activityTypes={records:['%.save','item.barcode_add'],stock:['stock.%','count.post'],requests:['request.%'],orders:['order.%'],access:['staff.%'],exports:['export.%','import.%'],retention:['retention.%'],labels:['labels.%'],notifications:['notifications.%'],checks:['site.check']}
+const activityTypes={records:['%.save','item.barcode_add'],stock:['stock.%','count.post','receive.post'],requests:['request.%'],orders:['order.%'],access:['staff.%'],exports:['export.%','import.%'],retention:['retention.%'],labels:['labels.%'],notifications:['notifications.%'],checks:['site.check']}
 const activityQuery=z.object({person:z.union([uuid,z.enum(['public','system'])]).optional(),type:z.enum(Object.keys(activityTypes) as [keyof typeof activityTypes,...(keyof typeof activityTypes)[]]).optional(),record:uuid.optional(),q:z.string().max(100).optional(),from:z.iso.datetime({offset:true}).optional(),to:z.iso.datetime({offset:true}).optional(),before:z.string().regex(/^\d{1,18}$/).optional(),limit:z.coerce.number().int().min(1).max(200).default(50)})
 const uuidText='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 // The record an entry labels: a stock entry's item, else the record itself, else (old entries, holds) a movement's item. Only ever matches against labels, never employee or request data.
@@ -306,10 +308,10 @@ function activityFilter(p:z.infer<typeof activityQuery>,admin:boolean){
  else if(p.person==='system')w.push(sql`a.actor is null and a.action='retention.run'`)
  else if(p.person)w.push(sql`a.actor=${p.person}`)
  if(p.type)w.push(sql`(${sql.join(activityTypes[p.type].map(pat),sql` or `)})`)
- if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or lower(a.details->>'asset')=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
+ if(p.record){const r=p.record.toLowerCase();w.push(sql`(a.record=${r} or a.details->>'item'=${r} or a.details->>'location'=${r} or a.details->>'destination'=${r} or lower(a.details->>'asset')=${r} or a.details->'lines' @> jsonb_build_array(jsonb_build_object('item',${r}::text)) or a.details->'lines' @> jsonb_build_array(jsonb_build_object('location',${r}::text)) or (a.details is null and a.action like 'stock.%' and (m.item=${r} or m.location=${r} or m.destination=${r})))`)}
  if(p.q){const x=p.q.toLowerCase(),has=(e:ReturnType<typeof sql>)=>sql`strpos(lower(${e}),${x})>0`
   const hit=[has(sql`s.name`),has(sql`case t.kind when 'item' then concat_ws(' ',t.data->>'name',t.data->>'sku',t.data->>'size') when 'location' then concat_ws(' ',t.data->>'name',t.data->>'code') when 'asset' then t.data->>'tag' when 'request' then 'R-'||upper(right(replace(t.id::text,'-',''),4)) when 'order' then 'PO-'||upper(right(replace(t.id::text,'-',''),4)) end`)]
-  if(admin)hit.push(has(sql`s.email`))
+  hit.push(has(sql`a.details->>'reference'`));if(admin)hit.push(has(sql`s.email`))
   w.push(sql`(${sql.join(hit,sql` or `)})`)}
  if(p.from)w.push(sql`a.created_at>=${p.from}::timestamptz`)
  if(p.to)w.push(sql`a.created_at<${p.to}::timestamptz`)
@@ -343,7 +345,7 @@ app.post('/api/staff/movements',async c=>{
  const b=movement.parse(await c.req.json()),s=c.var.staff
  if(b.order&&b.kind!=='receive')throw new Fault('Purchase orders only accept receipts')
  const employeeKinds=['issue','return','lost','damaged']
- need(s,b.order?'purchasing':employeeKinds.includes(b.kind)?'issue':'inventory')
+ need(s,...(b.order?['purchasing','inventory']:[employeeKinds.includes(b.kind)?'issue':'inventory']))
  await c.var.db.transaction(async tx=>{
   if(!await claim(tx,b.id,s,'movement'))return
   const sku=await row(tx,b.item,'item',true)
@@ -370,10 +372,11 @@ app.post('/api/staff/movements',async c=>{
   if(b.order){
    const r=await row(tx,b.order,'order',true)
    if(b.kind!=='receive'||r.closed_at)throw new Fault('Order cannot be received',409)
-   const lines=r.data.lines as z.infer<typeof line>[]
-   const received={...r.data.received,[b.item]:(r.data.received?.[b.item]??0)+b.quantity}
-   if(received[b.item]>lines.filter(l=>l.item===b.item).reduce((sum,l)=>sum+l.quantity,0))throw new Fault('Quantity exceeds order',409)
-   const done=lines.every(l=>received[l.item]>=l.quantity)
+   // Per item, ids lower-cased: an item listed on two lines is complete only when its total has arrived.
+   const {ordered,received}=orderFigures(r.data as OrderData),item=b.item.toLowerCase()
+   received[item]=(received[item]??0)+b.quantity
+   if(received[item]>(ordered[item]??0))throw new Fault('Quantity exceeds order',409)
+   const done=orderComplete(ordered,received)
    await tx.execute(sql`update inventory.records set data=data||${j({received,status:done?'received':'partial'})}::jsonb,closed_at=case when ${done} then now() else null end where id=${b.order}`)
   }
   if(b.asset){
@@ -397,14 +400,21 @@ app.post('/api/staff/movements',async c=>{
 })
 const lowerUuid=uuid.transform(s=>s.toLowerCase())
 const countBatch=z.object({id:lowerUuid,kind:z.literal('count'),location:lowerUuid,startedAt:z.iso.datetime({offset:true}),lines:z.array(z.object({id:lowerUuid,item:lowerUuid,counted:z.number().int().min(0).max(1000000),expected:z.number().int().min(0).max(1000000)})).min(1).max(500)})
+const receiveBatch=z.object({id:lowerUuid,kind:z.literal('receive'),order:lowerUuid.optional(),reference:z.string().trim().max(40).optional(),lines:z.array(z.object({id:lowerUuid,item:lowerUuid,location:lowerUuid,quantity:z.number().int().min(1).max(1000000)})).min(1).max(500)})
+const batch=z.discriminatedUnion('kind',[countBatch,receiveBatch])
 type Posted={id:string;item:string;kind:string;quantity:number;reason:string;before:number;counted:number}
-/** Posts a whole stock count at one location. Refused with 409 (nothing written, claim released) if any line's expected figure no longer matches the stock. */
+/** Posts a whole list: a stock count at one location, or a delivery into one or more bins. */
 app.post('/api/staff/movements/batch',async c=>{
  const s=c.var.staff
+ need(s,'inventory','purchasing')
+ const b=batch.parse(await c.req.json())
+ return c.json(b.kind==='count'?await postCount(c.var.db,s,b):await postReceive(c.var.db,s,b))
+})
+/** A whole stock count at one location. Refused with 409 (nothing written, claim released) if any line's expected figure no longer matches the stock. */
+async function postCount(db:Db,s:Staff,b:z.infer<typeof countBatch>){
  need(s,'inventory')
- const b=countBatch.parse(await c.req.json())
  if(new Set(b.lines.map(l=>l.item.toLowerCase())).size<b.lines.length||new Set(b.lines.map(l=>l.id.toLowerCase())).size<b.lines.length)throw new Fault('Each item can appear once in a count')
- const out=await c.var.db.transaction(async tx=>{
+ return db.transaction(async tx=>{
   if(!await claim(tx,b.id,s,'count')){
    const [entry]=await tx.execute<{details:{unchanged?:number;lines?:{item:string}[]}}>(sql`select details from inventory.audit where action='count.post' and details->>'list'=${b.id} order by id desc limit 1`)
    const rows=await tx.execute<{id:string;item:string;kind:string;quantity:number;details:{reason:string;before:number;counted:number}}>(sql`select id,item,kind,quantity,details from inventory.movements where details->>'list'=${b.id}`)
@@ -445,8 +455,62 @@ app.post('/api/staff/movements/batch',async c=>{
   await audit(tx,s,'count.post',b.location,{list:b.id,location:b.location.toLowerCase(),startedAt:b.startedAt,increases:posted.filter(p=>p.kind==='increase').length,decreases:posted.filter(p=>p.kind==='decrease').length,unchanged,lines:b.lines.map(l=>({item:l.item.toLowerCase(),before:l.expected,counted:l.counted}))})
   return {ok:true,posted,unchanged}
  })
- return c.json(out)
-})
+}
+type Received={id:string;item:string;location:string;quantity:number}
+type OrderState={id:string;status:string;received:Record<string,number>}
+const byItemThenPlace=(x:{item:string;location:string},y:{item:string;location:string})=>x.item<y.item?-1:x.item>y.item?1:x.location<y.location?-1:x.location>y.location?1:0
+async function orderState(tx:Tx,id:string):Promise<OrderState>{
+ const [r]=await tx.execute<Row>(sql`select * from inventory.records where id=${id} and kind='order'`)
+ return {id,status:String(r?.data.status??'open'),received:orderFigures((r?.data??{lines:[]}) as OrderData).received}
+}
+/**
+ * A delivery: stock into each bin, the order's received figures and status, one activity entry. All or nothing.
+ * Locks the items in sorted id order, then the order, the same order the single-movement route uses.
+ */
+async function postReceive(db:Db,s:Staff,b:z.infer<typeof receiveBatch>){
+ if(!b.order&&!can(s,'inventory'))throw new Fault('Receiving without a purchase order needs the inventory permission',403)
+ if(new Set(b.lines.map(l=>l.id)).size<b.lines.length||new Set(b.lines.map(l=>l.item+' '+l.location)).size<b.lines.length)throw new Fault('Each item can appear once per bin')
+ const reference=b.reference||undefined
+ return db.transaction(async tx=>{
+  if(!await claim(tx,b.id,s,'receive')){
+   const [entry]=await tx.execute<{details:{lines?:{item:string;location:string}[]}}>(sql`select details from inventory.audit where action='receive.post' and details->>'list'=${b.id} order by id desc limit 1`)
+   const rows=await tx.execute<Received>(sql`select id,item,location,quantity from inventory.movements where details->>'list'=${b.id}`)
+   const at=(entry?.details.lines??[]).map(l=>l.item+' '+l.location)
+   const posted=rows.map(m=>({id:m.id,item:m.item,location:m.location,quantity:m.quantity})).sort((x,y)=>at.indexOf(x.item+' '+x.location)-at.indexOf(y.item+' '+y.location))
+   return {replayed:true,posted,...(b.order?{order:await orderState(tx,b.order)}:{})}
+  }
+  for(const place of new Set(b.lines.map(l=>l.location))){
+   const [r]=await tx.execute<{kind:string}>(sql`select kind from inventory.records where id=${place}`)
+   if(r?.kind==='site')throw new Fault('Deliveries to a site are recorded with the movement form')
+   if(r?.kind!=='location')throw new Fault('Record not found',404)
+  }
+  const names=new Map<string,string>()
+  for(const item of [...new Set(b.lines.map(l=>l.item))].sort()){
+   const sku=await row(tx,item,'item',true)
+   if(sku.data.serialized)throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be received here`)
+   names.set(item,String(sku.data.name))
+  }
+  let reason='Delivery received',order:OrderState|undefined
+  if(b.order){
+   const r=await row(tx,b.order,'order',true),number=shortId('PO',r.id)
+   if(r.closed_at)throw new Fault(`${number} is closed. Nothing was posted.`,409,{code:'order_closed'})
+   const {ordered,received}=orderFigures(r.data as OrderData)
+   for(const [item,name] of names)if(!ordered[item])throw new Fault(`${name} isn't on ${number}`)
+   const next={...received}
+   for(const l of b.lines)next[l.item]=(next[l.item]??0)+l.quantity
+   if([...names.keys()].some(item=>next[item]>ordered[item]))throw new Fault(`More than is still to come on ${number}. Nothing was posted.`,409,{code:'over_receipt',received})
+   const done=orderComplete(ordered,next),status=done?'received':'partial'
+   await tx.execute(sql`update inventory.records set data=data||${j({received:next,status})}::jsonb,closed_at=case when ${done} then now() else null end where id=${b.order}`)
+   reason=number;order={id:b.order,status,received:next}
+  }
+  for(const l of [...b.lines].sort(byItemThenPlace)){
+   await updateBalance(tx,l.item,l.location,...stockDelta('receive',l.quantity))
+   await tx.execute(sql`insert into inventory.movements(id,item,location,actor,kind,quantity,details) values(${l.id},${l.item},${l.location},${s.id},'receive',${l.quantity},${j({reason,...(reference?{reference}:{}),list:b.id,...(b.order?{order:b.order}:{})})}::jsonb)`)
+  }
+  await audit(tx,s,'receive.post',b.order??null,{list:b.id,...(b.order?{order:b.order}:{}),...(reference?{reference}:{}),units:b.lines.reduce((n,l)=>n+l.quantity,0),bins:new Set(b.lines.map(l=>l.location)).size,lines:b.lines.map(l=>({item:l.item,location:l.location,quantity:l.quantity}))})
+  return {ok:true,posted:b.lines.map(l=>({id:l.id,item:l.item,location:l.location,quantity:l.quantity})),...(order?{order}:{})}
+ })
+}
 app.post('/api/staff/orders/:id/cancel',async c=>{
  need(c.var.staff,'purchasing')
  const id=uuid.parse(c.req.param('id'))

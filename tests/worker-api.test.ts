@@ -900,6 +900,166 @@ describe('count batch (test point 12)',()=>{
 })
 
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
+describe('receive batch (Release 3)',()=>{
+ const V={buyer:id(4,1),bin:id(4,2),shelf:id(4,3),a:id(4,4),b:id(4,5),c:id(4,6),radio:id(4,7),supplier:id(4,8)}
+ const route='POST /api/staff/movements/batch'
+ const po=(oid:string)=>'PO-'+oid.replace(/-/g,'').slice(-4).toUpperCase()
+ const line=(item:string,location:string,quantity:number)=>({id:uuid(),item,location,quantity})
+ const receive=(lines:ReturnType<typeof line>[],extra:Record<string,unknown>={})=>({id:uuid(),kind:'receive',lines,...extra})
+ const stockOf=async(item:string,location:string)=>(await available(item,location))?.available??0
+ const moves=async()=>Number((await q('select count(*) n from inventory.movements'))[0].n)
+ const posts=async()=>Number((await q("select count(*) n from inventory.audit where action='receive.post'"))[0].n)
+ const orderRow=async(oid:string)=>(await q<{data:any;closed_at:string|null}>('select data,closed_at from inventory.records where id=$1',[oid]))[0]
+ /** A new open order from the manager, through the API. */
+ const newOrder=async(lines:{item:string;quantity:number}[])=>{
+  const r=await api('staff/records/order',{as:S.manager,body:{data:{supplier:V.supplier,lines}}})
+  expect(r.status).toBe(200)
+  return r.body.id as string
+ }
+ const single=(as:string,oid:string,item:string,quantity:number)=>api('staff/movements',{as,body:{id:uuid(),kind:'receive',item,location:V.bin,quantity,reason:'Delivery',order:oid}})
+ beforeAll(async()=>{
+  await q('insert into inventory.staff(id,email,superadmin,permissions,sites,active,auth_after) values($1,$2,false,$3,$4,true,0)',[V.buyer,V.buyer+'@example.test',['purchasing'],[]])
+  const rec=(rid:string,kind:string,data:unknown)=>q('insert into inventory.records(id,kind,data) values($1,$2,$3)',[rid,kind,JSON.stringify(data)])
+  await rec(V.bin,'location',{name:'Receive bin',type:'bin',code:'RB-01'})
+  await rec(V.shelf,'location',{name:'Receive shelf',type:'shelf',code:'RS-01'})
+  for(const [item,name] of [[V.a,'Receive A'],[V.b,'Receive B'],[V.c,'Receive C']])await rec(item,'item',{name,sku:name.toUpperCase().replace(' ','-'),category:'site',threshold:0,requestable:false,serialized:false})
+  await rec(V.radio,'item',{name:'Receive radio',sku:'RECEIVE-RADIO',category:'site',threshold:0,requestable:false,serialized:true})
+  await rec(V.supplier,'supplier',{name:'Receive Supply',email:'buy@receive.example',phone:'780-555-0111',notes:''})
+ })
+ test('inventory staff receive a delivery without an order into two bins',async()=>{
+  const [a0,b0]=[await stockOf(V.a,V.bin),await stockOf(V.b,V.shelf)]
+  const body=receive([line(V.a,V.bin,4),line(V.b,V.shelf,2)],{reference:'  PS-5531 '})
+  const res=await expectLogged(route,()=>api('staff/movements/batch',{as:S.issuer,body}),{action:'receive.post',actor:S.issuer,record:null})
+  expect(res.body).toEqual({ok:true,posted:body.lines.map(l=>({id:l.id,item:l.item,location:l.location,quantity:l.quantity}))})
+  expect([await stockOf(V.a,V.bin),await stockOf(V.b,V.shelf)]).toEqual([a0+4,b0+2])
+  const [m]=await q<any>('select kind,quantity,details from inventory.movements where id=$1',[body.lines[0].id])
+  expect(m).toEqual({kind:'receive',quantity:4,details:{reason:'Delivery received',reference:'PS-5531',list:body.id}})
+  const [entry]=await q<any>("select details from inventory.audit where action='receive.post' order by id desc limit 1")
+  expect(entry.details).toEqual({list:body.id,reference:'PS-5531',units:6,bins:2,lines:[{item:V.a,location:V.bin,quantity:4},{item:V.b,location:V.shelf,quantity:2}]})
+ })
+ test('a blank reference is left out, and one over 40 characters is refused',async()=>{
+  const blank=receive([line(V.a,V.bin,1)],{reference:'   '})
+  expect((await api('staff/movements/batch',{as:S.issuer,body:blank})).status).toBe(200)
+  const [m]=await q<any>('select details from inventory.movements where id=$1',[blank.lines[0].id])
+  expect(m.details).toEqual({reason:'Delivery received',list:blank.id})
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,1)],{reference:'x'.repeat(41)})}),400)
+ })
+ test('partial then full receipt against an order updates its figures and closes it',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:5},{item:V.b,quantity:3}])
+  const first=receive([line(V.a,V.bin,2)],{order:oid})
+  const res=await expectLogged(route,()=>api('staff/movements/batch',{as:V.buyer,body:first}),{action:'receive.post',actor:V.buyer,record:oid})
+  expect(res.body.order).toEqual({id:oid,status:'partial',received:{[V.a]:2}})
+  expect(await orderRow(oid)).toMatchObject({data:{status:'partial',received:{[V.a]:2}},closed_at:null})
+  const [m]=await q<any>('select details from inventory.movements where id=$1',[first.lines[0].id])
+  expect(m.details).toEqual({reason:po(oid),list:first.id,order:oid})
+  const rest=receive([line(V.a,V.bin,1),line(V.a,V.shelf,2),line(V.b,V.shelf,3)],{order:oid})
+  const done=await api('staff/movements/batch',{as:S.issuer,body:rest})
+  expect(done.status).toBe(200)
+  expect(done.body.order).toEqual({id:oid,status:'received',received:{[V.a]:5,[V.b]:3}})
+  const row=await orderRow(oid)
+  expect(row.data).toMatchObject({status:'received',received:{[V.a]:5,[V.b]:3}})
+  expect(row.closed_at).not.toBeNull()
+ })
+ test('more than is still to come is refused with the current figures, and nothing is written',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:5}])
+  expect((await single(S.manager,oid,V.a,3)).status).toBe(200)
+  const [s0,m0,p0]=[await stockOf(V.a,V.bin),await moves(),await posts()]
+  const res=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,2),line(V.a,V.shelf,1)],{order:oid})})
+  expect(res.status).toBe(409)
+  expect(res.body).toMatchObject({error:`More than is still to come on ${po(oid)}. Nothing was posted.`,code:'over_receipt',received:{[V.a]:3}})
+  expect([await stockOf(V.a,V.bin),await moves(),await posts()]).toEqual([s0,m0,p0])
+  expect((await orderRow(oid)).data.received).toEqual({[V.a]:3})
+  expect((await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,2)],{order:oid})})).status).toBe(200)
+ })
+ test('an item not on the order is refused',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:5}])
+  await expectNotLogged(async()=>{
+   const r=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,1),line(V.b,V.bin,1)],{order:oid})})
+   expect(r.body.error).toBe(`Receive B isn't on ${po(oid)}`)
+   return r
+  },400)
+ })
+ test('a closed order is refused with order_closed',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:5}])
+  expect((await api(`staff/orders/${oid}/cancel`,{as:S.manager,body:{}})).status).toBe(200)
+  const res=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,1)],{order:oid})})
+  expect(res.status).toBe(409)
+  expect(res.body).toMatchObject({error:`${po(oid)} is closed. Nothing was posted.`,code:'order_closed'})
+ })
+ test('an order listing an item twice stays partly received until the total arrives, through either route',async()=>{
+  const oid=await newOrder([{item:V.c,quantity:2},{item:V.c,quantity:3}])
+  expect((await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.c,V.bin,2)],{order:oid})})).body.order.status).toBe('partial')
+  expect((await single(S.manager,oid,V.c,2)).status).toBe(200)
+  expect(await orderRow(oid)).toMatchObject({data:{status:'partial',received:{[V.c]:4}},closed_at:null})
+  expect((await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.c,V.bin,1)],{order:oid})})).body.order.status).toBe('received')
+ })
+ test('purchasing-only staff need an order; staff with neither permission are refused before the body is read',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:5}])
+  expect(await api('staff/movements/batch',{as:V.buyer,body:receive([line(V.a,V.bin,1)])})).toMatchObject({status:403,body:{error:'Receiving without a purchase order needs the inventory permission'}})
+  expect((await api('staff/movements/batch',{as:V.buyer,body:receive([line(V.a,V.bin,1)],{order:oid})})).status).toBe(200)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.approver,body:{}}),403)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:V.buyer,body:{id:uuid(),kind:'count',location:V.bin,startedAt:'2026-12-23T16:00:00Z',lines:[{id:uuid(),item:V.a,counted:1,expected:0}]}}),403)
+ })
+ test('asset-tracked items, sites and records that are not locations are refused',async()=>{
+  await expectNotLogged(async()=>{
+   const r=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.radio,V.bin,1)])})
+   expect(r.body.error).toBe("Receive radio is tracked as individual assets, so it can't be received here")
+   return r
+  },400)
+  await expectNotLogged(async()=>{
+   const r=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,R.siteA,1)])})
+   expect(r.body.error).toBe('Deliveries to a site are recorded with the movement form')
+   return r
+  },400)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.b,1)])}),404)
+ })
+ test('the same item twice in one bin, or a line id used twice, is refused',async()=>{
+  await expectNotLogged(async()=>{
+   const r=await api('staff/movements/batch',{as:S.issuer,body:receive([line(V.a,V.bin,1),line(V.a,V.bin,2)])})
+   expect(r.body.error).toBe('Each item can appear once per bin')
+   return r
+  },400)
+  const l=line(V.a,V.bin,1)
+  await expectNotLogged(()=>api('staff/movements/batch',{as:S.issuer,body:receive([l,{...l,location:V.shelf}])}),400)
+ })
+ test('a retry replays the first post, also with an upper-cased list id',async()=>{
+  const oid=await newOrder([{item:V.b,quantity:9}])
+  const body=receive([line(V.b,V.shelf,2),line(V.b,V.bin,1)],{order:oid,reference:'DN-7'})
+  const first=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(first.status).toBe(200)
+  const [m,p,s]=[await moves(),await posts(),await stockOf(V.b,V.shelf)]
+  for(const listId of [body.id,body.id.toUpperCase()]){
+   const again=await api('staff/movements/batch',{as:S.issuer,body:{...body,id:listId}})
+   expect(again.status).toBe(200)
+   expect(again.body).toEqual({replayed:true,posted:first.body.posted,order:{id:oid,status:'partial',received:{[V.b]:3}}})
+  }
+  expect([await moves(),await posts(),await stockOf(V.b,V.shelf)]).toEqual([m,p,s])
+ })
+ test('Activity finds a delivery by its reference, by a bin it went into, and by an item',async()=>{
+  const body=receive([line(V.c,V.shelf,1)],{reference:'Slip-9931'})
+  expect((await api('staff/movements/batch',{as:S.issuer,body})).status).toBe(200)
+  const [{id:entry}]=await q<{id:string}>("select id::text id from inventory.audit where action='receive.post' order by id::bigint desc limit 1")
+  for(const params of ['q=slip-9931','record='+V.shelf,'record='+V.c,'type=stock&q=SLIP']){
+   const res=await api('staff/activity?'+params,{as:S.manager})
+   expect(res.status,params).toBe(200)
+   expect(res.body.entries.map((e:{id:string})=>e.id),params).toContain(entry)
+  }
+ })
+ test('inventory staff read orders and suppliers but still cannot change them',async()=>{
+  const kinds=new Set(((await api('staff/records',{as:S.issuer})).body as {kind:string}[]).map(r=>r.kind))
+  expect([kinds.has('order'),kinds.has('supplier')]).toEqual([true,true])
+  const approver=new Set(((await api('staff/records',{as:S.approver})).body as {kind:string}[]).map(r=>r.kind))
+  expect([approver.has('order'),approver.has('supplier')]).toEqual([false,false])
+  await expectNotLogged(()=>api('staff/records/supplier',{as:S.issuer,body:{data:{name:'Nope',email:'',phone:'',notes:''}}}),403)
+  await expectNotLogged(()=>api('staff/records/order',{as:S.issuer,body:{data:{supplier:V.supplier,lines:[{item:V.a,quantity:1}]}}}),403)
+ })
+ test('Record a movement: inventory staff can receive against an order too',async()=>{
+  const oid=await newOrder([{item:V.a,quantity:2}])
+  expect((await single(S.issuer,oid,V.a,2)).status).toBe(200)
+  expect(await orderRow(oid)).toMatchObject({data:{status:'received',received:{[V.a]:2}}})
+ })
+})
+
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
  const noEntry:string[]=[]
