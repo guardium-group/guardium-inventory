@@ -65,7 +65,7 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 **Posted (3.9).**
 - Heading "Delivery received". "Received <u> units into <b> bins." With an order it adds "<PO> is now partly received: <m> lines still to come." or "<PO> is now fully received." The status comes from the server's answer.
 - One line per posted line: "<item> → <bin code or name>  +<qty>".
-- "Reason <PO or Delivery received>[ · <reference>]. Recorded in Movements."
+- "Reason <PO or Delivery received>[ · <reference>]. Recorded in Movements." Staff who can't open Movements (purchasing only) see "Recorded on <PO>." instead.
 - **Receive another delivery** and **Done**. The data refreshes in the background.
 
 **No answer (3.10).** This is the shared locked view.
@@ -102,7 +102,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 2. **A duplicate line id, or the same (item, location) twice:** 400 "Each item can appear once per bin".
 3. **`claim(tx,id,s,'receive')`.** On a replay, return `{replayed:true, posted, order}`:
    - `posted` is rebuilt from the movements where `details->>'list'=id`, in the audit entry's line order;
-   - `order` is `{id,status}` read from the order now, if there is one.
+   - `order` is `{id,status,received}` read from the order now, if there is one.
 4. **Locations:** each distinct one must be a `location` record. A site gives 400 "Deliveries to a site are recorded with the movement form"; anything else gives 404.
 5. **Items:** locked with `row(tx,item,'item',true)` in sorted id order. A serialized item gives 400 "<name> is tracked as individual assets, so it can't be received here".
 6. **The order**, locked after the items, in the same order the single-movement route uses (item, then order):
@@ -110,10 +110,14 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
    - `closed_at` set: 409 "<PO> is closed. Nothing was posted." with `{code:'order_closed'}`;
    - an item not on its lines: 400 "<name> isn't on <PO>";
    - for each item, `received[item] + this delivery > sum of the ordered quantities` gives 409 "More than is still to come on <PO>. Nothing was posted." with `{code:'over_receipt', received:<the order's received map>}`;
-   - otherwise write `received`, `status` ('received' when every line is complete, else 'partial'), and `closed_at`, exactly as the single route does.
+   - otherwise write `received`, `status` and `closed_at`. `status` is 'received' when **every distinct item** has received at least the sum of its ordered quantities, else 'partial' (see "Orders that list an item twice" below).
 7. **Movements:** for each line, sorted by item then location, `updateBalance(+quantity available)`, then insert a `receive` movement. Its `details` are `{reason, reference?, list:id, order?}`. The reason is `PO-XXXX` (the order's short number) or "Delivery received".
 8. **One audit entry:** `receive.post`, record = order or null. Details: `{list, order?, reference?, units, bins, lines:[{item, location, quantity}]}`.
-9. **Answer:** `{ok:true, posted:[{id,item,location,quantity}], order?:{id,status}}`.
+9. **Answer:** `{ok:true, posted:[{id,item,location,quantity}], order?:{id,status,received}}`. `received` is the order's map after this post, so Posted's "lines still to come" is right even if someone received other lines meanwhile. A replay returns the same shape, read from the order now.
+
+**Orders that list an item twice.** Nothing stops an order from having the same item on two lines. Today's single route marks such an order complete when either line is met, then refuses the rest as closed. This release fixes it in the single route, the batch route and the demo server: completeness and "to come" are worked out **per item**, against the sum of that item's ordered quantities. The order tab shows one row per item. This changes how some existing orders close: an order with a repeated item now stays partly received until the total arrives.
+
+**Case of ids.** Order lines and `received` keys are stored as sent. Both routes compare item ids lower-cased, and write `received` keys lower-cased.
 
 **Other server changes:**
 - **Records visibility:** inventory staff also get `order` and `supplier` records, read-only.
@@ -205,7 +209,12 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 2. Each counting or receiving phone, with signal: open the app, close it fully, reopen it, and open Scan once. The v6 cache stores the scanner again.
 3. Receive the first real delivery against its order, then check the Purchasing page.
 
-## 9. Not in this release
+## 9. Known limits
+
+- **Order numbers can repeat.** `PO-XXXX` is the last 4 characters of the order id, so two orders will share a number after a few hundred orders. The app tells them apart, because each movement stores the order id. Paper can't, now that PDFs print the short number. Search shows both matches.
+- **Archived bins.** An archived bin's old label still sets the bin, as in Count, so stock can be received into a closed bin. Take old labels down.
+
+## 10. Not in this release
 
 - Receiving asset-tracked items in a list.
 - Editing an order, or receiving more than it holds. Extras go on a delivery without an order.
