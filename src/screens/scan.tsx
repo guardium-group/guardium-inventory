@@ -11,6 +11,7 @@ import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
 import {Count,countBanner} from './count'
+import {Receive} from './receive'
 import {SavedListBanner} from '../components/scan-list'
 import {listKey} from '../lib/scan/list-store'
 import {normaliseCode} from '../lib/scan/codes'
@@ -21,9 +22,10 @@ import {PrintLabels} from '../components/print-labels'
 
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
-/** `job=count` renders only Count: two camera streams at once fail on iPhones. */
+/** `job=count` and `job=receive` render only their own screen: two camera streams at once fail on iPhones. */
 export function Scan({params}:{params:URLSearchParams}){
- return params.get('job')==='count'?<Count/>:<ScanHome params={params}/>
+ const job=params.get('job')
+ return job==='count'?<Count/>:job==='receive'?<Receive/>:<ScanHome params={params}/>
 }
 
 function ScanHome({params}:{params:URLSearchParams}){
@@ -121,9 +123,13 @@ function ScanHome({params}:{params:URLSearchParams}){
  </div>
 }
 
-/** Jobs that start from the Scan page. Only Count ships so far. */
+/** Jobs that start from the Scan page: Count for inventory staff, Receive for inventory or purchasing staff. */
 function JobBar(){
  const {staff}=useWorkspace()
- if(!can(staff,'inventory'))return null
- return <div className="mb-4 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button></div>
+ const count=can(staff,'inventory'),receive=can(staff,'inventory','purchasing')
+ if(!count&&!receive)return null
+ return <div className="mb-4 flex flex-wrap gap-2">
+  {count&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button>}
+  {receive&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'receive'})}><Icon name="truck"/>Receive</button>}
+ </div>
 }
