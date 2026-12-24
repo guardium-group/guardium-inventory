@@ -113,7 +113,7 @@ try{
    await startOrder(page)
    await code(page,'UNI-SWT-L')
    await page.getByText('Scan a bin label first, so the app knows where Black sweater · L goes.').waitFor()
-   assert.equal(await qty(page,'UNI-SWT-L','B-02').count(),0,'nothing is added before a bin')
+   assert.equal(await page.getByRole('button',{name:/^Quantity for /}).count(),0,'nothing is added before a bin')
    await code(page,'B-02');await page.getByText('Into Bin 2 · B-02',{exact:true}).waitFor()
    await code(page,'UNI-SWT-L');await qtyIs(page,'UNI-SWT-L','B-02',1)
    await code(page,'UNI-SWT-L');await qtyIs(page,'UNI-SWT-L','B-02',2)
@@ -165,7 +165,9 @@ try{
    await code(page,'UNI-CAP-OS');await qtyIs(page,'UNI-CAP-OS','B-02',1)
    await code(page,'ZZ-NOT-A-CODE-1')
    await page.getByText("That code isn't in the data on this phone. Link it to an item when you're back online.").waitFor()
+   const reloaded=page.waitForResponse(r=>/\/api\/(staff\/)?records$/.test(new URL(r.url()).pathname)&&r.ok())
    await context.setOffline(false)
+   await reloaded
    await code(page,'ZZ-NOT-A-CODE-2')
    await page.getByRole('dialog',{name:'Link to an item'}).waitFor()
    await page.keyboard.press('Escape')

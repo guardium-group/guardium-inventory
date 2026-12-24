@@ -22,7 +22,7 @@ const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
 /** "Black sweater · L · UNI-SWT-L" → title "Black sweater · L", SKU "UNI-SWT-L". */
 const split=(label:string)=>{const cut=label.lastIndexOf(' · ');return cut>0?{title:label.slice(0,cut),sku:label.slice(cut+3)}:{title:label,sku:''}}
 const toBin=(r:RecordRow):Bin=>({id:r.id,name:String(r.data.name||'Location'),code:String(r.data.code||'')})
-const heading=(d:ReceiveDraft)=>d.order?'Receiving '+d.order.number+' · '+d.order.supplier.name:'Receiving a delivery'
+const heading=(d:ReceiveDraft)=>d.order?'Receiving '+[d.order.number,d.order.supplier.name].filter(Boolean).join(' · '):'Receiving a delivery'
 const supplierLine=(d:ReceiveDraft)=>d.order?[d.order.supplier.name,d.order.supplier.phone,d.order.supplier.email].filter(Boolean).join(' · '):''
 const ASSET=(name:string)=>name+' is tracked as individual assets. Receive it with Record a movement, one at a time.'
 const MISSING_CATALOGUE="This phone has no catalogue data yet, so scans can't be matched. Your delivery is saved; carry on when you're back online."
@@ -135,7 +135,7 @@ export function Receive(){
  }
 
  // Screens
- const back=<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>
+ const back=<button type="button" disabled={starting} className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>
  const saveWarning=<SaveWarning show={saveFailed} noun="delivery"/>
  if(!allowed)return <div><PageHeader title="Receive a delivery" actions={back}/><Alert tone="warning">Receiving needs the inventory or purchasing permission.</Alert></div>
  if(draft===undefined)return <div><PageHeader title="Receive a delivery"/></div>
@@ -154,7 +154,7 @@ export function Receive(){
    <ul className="mt-2">
     {open.map(o=><li key={o.r.id} className="border-b border-line">
      <button type="button" disabled={starting} onClick={()=>void begin(o.r)} className="flex min-h-14 w-full items-center justify-between gap-3 py-2 text-left">
-      <span className="min-w-0"><b className="block text-[14px]">{o.number} · {o.supplier}</b><span className="text-[13px] text-muted">{plural(o.lines,'line','lines')} · {o.received} of {o.ordered} units received · ordered {formatDate(o.r.created_at)}</span></span>
+      <span className="min-w-0"><b className="block text-[14px]">{o.number} · {o.supplier}</b><span className="text-[13px] text-muted">{plural(o.lines,'line','lines')} · {o.received} of {plural(o.ordered,'unit','units')} received · ordered {formatDate(o.r.created_at)}</span></span>
       <StatusBadge value={o.received>0?'partial':'open'} label={o.received>0?'Partly received':'Open'}/>
      </button>
     </li>)}
@@ -181,7 +181,7 @@ export function Receive(){
  }
  return <div onPointerDown={primeAudio}>
   <PageHeader title={heading(draft)} description={'started '+savedAt(draft.startedAt)+' · saved on this phone'} actions={back}/>
-  <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
+  <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]">
    <div>
     <CameraNotes camera={camera}/>
     <div className="mb-3 flex min-h-12 items-center justify-between gap-3 rounded-xl border border-line bg-white px-3 py-2">
