@@ -78,11 +78,12 @@ export function Count(){
  // Saves to the phone; a failure shows a warning until the next save works.
  const save=(next:CountDraft)=>saveList(listKey.count(staff.id),next).then(ok=>{setSaveFailed(!ok);return ok})
  function update(change:(d:CountDraft)=>CountDraft){
-  const d=draftRef.current;if(!d)return
+  const d=draftRef.current;if(!d||d.pending)return
   const next=change(d);draftRef.current=next;setDraft(next);void save(next)
  }
  const problem=(text:string)=>{feedback('problem');setNotice(text)}
  function scanItem(item:RecordRow){
+  if(draftRef.current?.pending)return // a count being posted never changes, and no "good" beep for a scan it ignored
   // A stale line counts again from scratch: the scan never adds to a figure counted before the stock changed.
   update(d=>addScan(d.lines.some(l=>l.item===item.id&&l.stale)?recount(d,item.id):d,item.id,d.expected[item.id]?.label??skuLabel(item),()=>crypto.randomUUID()))
   feedback('good');setFlash(item.id);clearTimeout(flashTimer.current);flashTimer.current=setTimeout(()=>setFlash(null),600)
@@ -116,6 +117,7 @@ export function Count(){
   checkingRef.current=true;setChecking(true)
   try{
    const got=await refresh().catch(()=>({} as {rows?:RecordRow[]}))
+   if(!draftRef.current||draftRef.current.pending)return // posted or locked while checking: leave it alone
    if(!got.rows)return problem("Couldn't check this code. Check your signal and try again.")
    const d=draftRef.current;if(!d)return
    const r=resolveCode(c,got.rows)
@@ -268,7 +270,7 @@ export function Count(){
      </ul>
      <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-3 border-t border-line bg-white py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <span className="text-[14px] font-semibold">{plural(sum!.items,'item','items')} · {plural(sum!.units,'unit','units')}</span>
-      <button type="button" className={buttonClass('primary')} onClick={()=>setReviewing(true)}>Review</button>
+      <button type="button" disabled={checking} className={buttonClass('primary')} onClick={()=>setReviewing(true)}>Review</button>
      </div>
     </>}
    </div>

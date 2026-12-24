@@ -17,7 +17,7 @@ import {formatDate,resolveCode,shortId} from '../lib/inventory'
 import {orderFigures,orderMatches,type OrderData} from '../lib/orders'
 import {discardList,listKey,readList,saveList,savedAt} from '../lib/scan/list-store'
 import {clearPending,postList} from '../lib/scan/post-list'
-import {addScan,applyOrderConflict,binLabel,binShort,canPost,delivered,dropOrder,fits,groups,leftAfter,overItems,receiveOrder,setBin,setQuantity,startReceive,summary,toBatch,type Bin,type ReceiveDraft,type ReceiveLine} from '../lib/scan/receive'
+import {addScan,applyOrderConflict,binLabel,binShort,canPost,delivered,dropOrder,fits,groups,overItems,postedText,receiveOrder,setBin,setQuantity,startReceive,summary,toBatch,type Bin,type ReceiveDraft,type ReceiveLine} from '../lib/scan/receive'
 
 const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
 const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
@@ -60,15 +60,6 @@ export function receiveBanner(d:ReceiveDraft):BannerText{
 }
 type Answer={posted:{id:string;item:string;location:string;quantity:number}[];order?:{id:string;status:string;received:Record<string,number>}}
 type Done={draft:ReceiveDraft;answer:Answer}
-/** "Received 38 units into 2 bins. PO-7F3A is now partly received: 2 lines still to come." The order's status comes from the server. */
-function postedText({draft,answer}:Done){
- const s=summary(draft),o=draft.order,a=answer.order
- const head='Received '+plural(s.units,'unit','units')+' into '+plural(s.bins,'bin','bins')+'.'
- if(!o||!a)return head
- if(a.status==='received')return head+' '+o.number+' is now fully received.'
- return head+' '+o.number+' is now partly received: '+plural(leftAfter(o,a.received),'line','lines')+' still to come.'
-}
-
 /** Receive a delivery: pick the order (or none), scan a bin, scan what goes into it, switch bins as you go. */
 export function Receive(){
  const {rows,staff,status,online,api,refresh,notify}=useWorkspace()
@@ -189,7 +180,7 @@ export function Receive(){
     setReviewing(true)
     const e=out.error,cur=clearPending(draftRef.current??d)
     if(e.code==='over_receipt'&&e.received){const next=applyOrderConflict(cur,e.received);await put(next);setBanner(overText(next))}
-    else if(e.code==='order_closed'){await put(cur);setClosed(true);setBanner((cur.order?.number??'The order')+' was closed while you were working. Nothing was posted.')}
+    else if(e.code==='order_closed'){await put(cur);setClosed(true);setBanner((cur.order?.number??'The order')+' was closed while you were working. Nothing was posted. If this delivery was already received, discard this list.')}
     else{await put(cur);setBanner(e.message)}
    }
   }finally{postingRef.current=false;setPosting(false)}
@@ -216,7 +207,7 @@ export function Receive(){
   const o=done.draft.order,reason=o?o.number:'Delivery received',reference=done.draft.reference.trim()
   return <div>
    <PageHeader title="Delivery received"/>
-   <Alert tone="success" live>{postedText(done)}</Alert>
+   <Alert tone="success" live>{postedText(done.draft.order,done.answer.posted??[],done.answer.order)}</Alert>
    <ul className="mt-4">{(done.answer.posted??[]).map(p=>{const l=done.draft.lines.find(x=>x.id===p.id),b=done.draft.bins[p.location]
     return <li key={p.id} className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-1 py-2 text-[14px]"><span className="min-w-0 font-semibold">{split(l?.label??'An item').title+' → '+(b?binShort(b):'a location')}</span><span className="shrink-0 font-mono text-[13.5px]">+{p.quantity}</span></li>})}</ul>
    <p className="mt-3 text-[13.5px] text-muted">{'Reason '+reason+(reference?' · '+reference:'')+'. '+(o&&!canSeeMovements(staff)?'Recorded on '+o.number+'.':'Recorded in Movements.')}</p>
@@ -262,15 +253,16 @@ export function Receive(){
  const toCome=draft.order?draft.order.lines.filter(l=>l.ordered-l.before-delivered(draft,l.item)>0).length:0
  if(reviewing){
   const o=draft.order,ok=canPost(draft)&&online&&!posting&&!closed
+  const discardButton=<button type="button" disabled={posting} className={buttonClass('outline','sm','min-h-11 shrink-0')} onClick={()=>setDiscarding(true)}>Discard</button>
   const action=closed?(inventory&&o
-   ?<button type="button" disabled={posting} className={buttonClass('outline','sm','min-h-11 shrink-0')} onClick={withoutOrder}>Receive without the order</button>
-   :<button type="button" disabled={posting} className={buttonClass('outline','sm','min-h-11 shrink-0')} onClick={()=>setDiscarding(true)}>Discard</button>):undefined
+   ?<div className="flex flex-wrap gap-2">{discardButton}<button type="button" disabled={posting} className={buttonClass('outline','sm','min-h-11 shrink-0')} onClick={withoutOrder}>Receive without the order</button></div>
+   :discardButton):undefined
   return <div>
    <PageHeader title="Review delivery" description={(o?[o.number,o.supplier.name].filter(Boolean).join(' · '):'No purchase order')+' · '+plural(sum.bins,'bin','bins')+' · '+plural(sum.units,'unit','units')}
     actions={<button type="button" disabled={posting} className={buttonClass('outline')} onClick={()=>{setBanner('');setClosed(false);setReviewing(false)}}><Icon name="left"/>Back to receiving</button>}/>
    {!online&&<Alert tone="warning" live className="mb-3">{OFFLINE}</Alert>}
    {saveWarning}
-   {banner&&<Alert tone="error" live className="mb-3">{banner}{action&&<div className="mt-2">{action}</div>}</Alert>}
+   {banner&&<Alert tone="error" live className="mb-3"><span>{banner}</span>{action&&<div className="mt-2">{action}</div>}</Alert>}
    {linesOf(draft,item=>over.has(item)?onlyFit(item):null)}
    {o&&<p className="mt-4 text-[13.5px]">{orderSummary(draft)}</p>}
    <div className="mt-4"><Field label="Packing slip or delivery note (optional)"><Input value={draft.reference} disabled={posting} maxLength={40} autoComplete="off" spellCheck={false} onChange={e=>{const v=e.target.value;update(d=>({...d,reference:v}))}}/></Field></div>

@@ -294,6 +294,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     const rows = state.records.filter((r) => kinds.includes(r.kind)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return rows.filter((r) => r.kind === 'site' ? siteAccess(s, r.id) : r.kind === 'check' ? siteAccess(s, r.data.site) : r.kind === 'terms' && !can(s, 'admin') ? r.closed_at === null : true).map((r) => {
       if (r.kind === 'check' && !can(s, 'gps')) { const { gps, ...data } = r.data; return { ...r, data } }
+      if (r.kind === 'supplier' && !can(s, 'purchasing')) { const { notes, ...data } = r.data; return { ...r, data } }
       return r
     })
   })

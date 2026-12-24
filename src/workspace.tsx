@@ -19,6 +19,7 @@ import {PageHeader,Panel,EmptyState,SkeletonRows,Alert} from './components/ui/ki
 import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
 import {BarcodeField} from './components/barcode-field'
+import {orderFigures,type OrderData} from './lib/orders'
 import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
 import {PrintLabels} from './components/print-labels'
 import {sections} from './app/nav'
@@ -176,7 +177,7 @@ export function Orders({rows,api,save}:WorkflowProps){
  <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline')} onClick={()=>setLines(n=>Math.min(n+1,50))}><Icon name="plus"/>Add line</button><button className={buttonClass('primary')}>Create order</button></div></form></Card>
  <Panel title="Purchase orders" count={orders.length}>{orders.length===0?<EmptyState icon="truck" title="No purchase orders yet"/>:<ul className="divide-y divide-line">{orders.map(r=><li className="px-4 py-3" key={r.id}>
   <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-display font-bold">{shortId('PO',r.id)} <span className="font-sans text-[13px] font-normal text-muted">· {rows.find(x=>x.id===r.data.supplier)?.data.name||'Supplier'}</span></p><StatusBadge value={r.data.status||'open'} label={r.data.status==='partial'?'Partly received':undefined}/></div>
-  <ul className="mt-1 text-[13.5px] text-muted">{r.data.lines.map((l:any,i:number)=><li key={i}>{items.find(x=>x.id===l.item)?.data.name||l.item} {items.find(x=>x.id===l.item)?.data.size} · <span className="num">{r.data.received?.[l.item]||0}/{l.quantity}</span> received</li>)}</ul>
+  <ul className="mt-1 text-[13.5px] text-muted">{r.data.lines.map((l:any,i:number)=><li key={i}>{items.find(x=>x.id===l.item)?.data.name||l.item} {items.find(x=>x.id===l.item)?.data.size} · <span className="num">{orderFigures(r.data as OrderData).received[String(l.item).toLowerCase()]||0}/{l.quantity}</span> received</li>)}</ul>
   <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline','sm')} onClick={()=>void import('jspdf').then(({jsPDF})=>{const pdf=new jsPDF();pdf.text('Guardium Security · Purchase order '+shortId('PO',r.id),15,20);pdf.text('Supplier: '+(rows.find(x=>x.id===r.data.supplier)?.data.name||''),15,30);let y=44;for(const l of r.data.lines){if(y>270){pdf.addPage();y=20}pdf.text((items.find(x=>x.id===l.item)?.data.name||l.item)+' × '+l.quantity,15,y);y+=8}pdf.save('purchase-order.pdf')})}><Icon name="printer"/>Download PDF</button>{!r.closed_at&&<button type="button" className={buttonClass('destructive','sm')} onClick={()=>void save(()=>api('orders/'+r.id+'/cancel',{}),'Remaining quantities cancelled.')}>Cancel remainder</button>}</div>
  </li>)}</ul>}</Panel></>
 }

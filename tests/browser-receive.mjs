@@ -372,6 +372,9 @@ try{
    orderRow().closed_at=new Date().toISOString();orderRow().data.status='cancelled'
    await page.getByRole('button',{name:'Post delivery'}).click()
    await page.getByText(PO+' was closed while you were working. Nothing was posted.').waitFor()
+   await page.getByText(PO+' was closed while you were working. Nothing was posted. If this delivery was already received, discard this list.',{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Discard',exact:true}).count(),1,'Discard is offered')
+   assert.equal(await page.getByRole('button',{name:'Receive without the order',exact:true}).count(),1,'Receive without the order is offered')
    await page.getByRole('button',{name:'Receive without the order'}).click()
    await page.getByText('No purchase order · 1 bin · 1 unit').waitFor()
    await page.getByRole('button',{name:'Post delivery'}).click()
@@ -426,6 +429,28 @@ try{
    await page.getByRole('button',{name:'Sign out'}).click()
    await page.getByRole('alertdialog',{name:"A count isn't posted yet"}).waitFor()
    console.log('✓ a count and a delivery: two banners; sign-out names both; discarding the delivery leaves the count')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A code still being checked holds Review back.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser)
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L')
+   await page.getByRole('button',{name:'Review',exact:true}).waitFor()
+   let release;const held=new Promise(r=>release=r)
+   await page.route(/\/api\/(staff\/)?records$/,async route=>{await held;await route.continue()})
+   await code(page,'ZZ-HELD-CODE')
+   await page.getByText('Checking this code…').waitFor()
+   assert.equal(await page.getByRole('button',{name:'Review',exact:true}).isEnabled({timeout:100}),false,'Review waits for the check')
+   release()
+   await page.getByRole('dialog',{name:'Link to an item'}).waitFor()
+   await page.keyboard.press('Escape')
+   await page.unroute(/\/api\/(staff\/)?records$/)
+   assert.equal(await page.getByRole('button',{name:'Review',exact:true}).isEnabled({timeout:2000}),true,'Review is back once the check is done')
+   console.log('✓ a code still being checked holds Review back')
    await context.close()
   }finally{await browser.close()}
  }

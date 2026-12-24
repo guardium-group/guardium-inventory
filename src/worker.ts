@@ -197,6 +197,7 @@ app.get('/api/staff/records',async c=>{
  const records=await c.var.db.execute<Row>(sql`select * from inventory.records where kind in (select jsonb_array_elements_text(${j(kinds)}::jsonb)) order by updated_at desc`)
  return c.json(records.filter(r=>r.kind==='site'?siteAccess(s,r.id):r.kind==='check'?siteAccess(s,r.data.site):r.kind==='terms'&&!can(s,'admin')?r.closed_at===null:true).map(r=>{
   if(r.kind==='check'&&!can(s,'gps')){const {gps,...data}=r.data;return {...r,data}}
+  if(r.kind==='supplier'&&!can(s,'purchasing')){const {notes,...data}=r.data;return {...r,data}}
   return r
  }))
 })

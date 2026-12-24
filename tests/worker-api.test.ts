@@ -1057,6 +1057,37 @@ describe('receive batch (Release 3)',()=>{
   expect((await single(S.issuer,oid,V.a,2)).status).toBe(200)
   expect(await orderRow(oid)).toMatchObject({data:{status:'received',received:{[V.a]:2}}})
  })
+ test('a retry after the first post closed the order replays it, not order_closed',async()=>{
+  const oid=await newOrder([{item:V.c,quantity:2}])
+  const body=receive([line(V.c,V.bin,2)],{order:oid})
+  const first=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(first.body.order).toEqual({id:oid,status:'received',received:{[V.c]:2}})
+  const [m,p]=[await moves(),await posts()]
+  const again=await api('staff/movements/batch',{as:S.issuer,body})
+  expect(again.status).toBe(200)
+  expect(again.body).toEqual({replayed:true,posted:first.body.posted,order:{id:oid,status:'received',received:{[V.c]:2}}})
+  expect([await moves(),await posts()]).toEqual([m,p])
+ })
+ test('an order stored with upper-case item ids is read per item',async()=>{
+  // Test ids are all digits, so this item needs letters for case to matter.
+  const item='4abcdef0-0000-4000-8000-00000000000a',oid=id(4,10)
+  await q('insert into inventory.records(id,kind,data) values($1,$2,$3)',[item,'item',JSON.stringify({name:'Receive lettered',sku:'RECEIVE-LETTERED',category:'site',threshold:0,requestable:false,serialized:false})])
+  await q('insert into inventory.records(id,kind,data) values($1,$2,$3)',[oid,'order',JSON.stringify({supplier:V.supplier,status:'partial',lines:[{item:item.toUpperCase(),quantity:3}],received:{[item.toUpperCase()]:1}})])
+  const over=await api('staff/movements/batch',{as:S.issuer,body:receive([line(item,V.bin,3)],{order:oid})})
+  expect(over.status).toBe(409)
+  expect(over.body).toMatchObject({code:'over_receipt',received:{[item]:1}})
+  const ok=await api('staff/movements/batch',{as:S.issuer,body:receive([line(item,V.bin,2)],{order:oid})})
+  expect(ok.status).toBe(200)
+  expect(ok.body.order).toEqual({id:oid,status:'received',received:{[item]:3}})
+ })
+ test('supplier notes are for purchasing staff only',async()=>{
+  const sid=id(4,9)
+  await q('insert into inventory.records(id,kind,data) values($1,$2,$3)',[sid,'supplier',JSON.stringify({name:'Noted Supply',email:'',phone:'',notes:'Account 4471'})])
+  const supplier=async(as:string)=>((await api('staff/records',{as})).body as {id:string;data:Record<string,unknown>}[]).find(r=>r.id===sid)!.data
+  expect(await supplier(S.issuer)).toEqual({name:'Noted Supply',email:'',phone:''})
+  expect((await supplier(V.buyer)).notes).toBe('Account 4471')
+  expect((await supplier(S.manager)).notes).toBe('Account 4471')
+ })
 })
 
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
