@@ -1,4 +1,4 @@
-// Receive journeys. Task 5: who can receive, start, bins, quantities, refusals, the order tab, resume, offline, unknown codes, no order, camera.
+// Receive journeys: who can receive, start, bins, quantities, refusals, the order tab, resume, offline, unknown codes, review and post, the order changing meanwhile, lost answers, no order, sign-out, camera.
 // Run against the synthetic demo server. Needs `npm run build` first.
 import assert from 'node:assert/strict'
 import {mkdtemp,rm} from 'node:fs/promises'
@@ -13,6 +13,8 @@ const demo=await startDemoServer({port:0})
 const dir=await mkdtemp(join(tmpdir(),'receive-'))
 const PO='PO-'+ids.order.replace(/-/g,'').slice(-4).toUpperCase()
 const HEADING='Receiving '+PO+' · Northline Apparel'
+const BATCH='**/api/staff/movements/batch'
+const NO_ANSWER="Couldn't reach the server, so this delivery may or may not have posted. Your list is saved and locked on this phone. Try again when you have signal."
 /** The delivery saved on this phone for a staff member (null when none): read straight from IndexedDB, not from a banner. */
 const savedDelivery=(page,staffId)=>page.evaluate(id=>new Promise((ok,fail)=>{const r=indexedDB.open('guardium-checks',1);r.onerror=()=>fail(r.error);r.onsuccess=()=>{const db=r.result,g=db.transaction('local').objectStore('local').get('receive-draft:'+id);g.onsuccess=()=>{db.close();ok(g.result??null)};g.onerror=()=>fail(g.error)}}),staffId)
 /** Polls from Node (never an async waitForFunction) until `check` is true. */
@@ -44,6 +46,11 @@ async function startOrder(page){
  await page.getByRole('button',{name:new RegExp(PO)}).click()
  await page.getByRole('heading',{name:HEADING,level:1}).waitFor()
 }
+async function pickOrder(page){
+ await page.getByRole('button',{name:new RegExp(PO)}).click()
+ await page.getByRole('heading',{name:HEADING,level:1}).waitFor()
+}
+const orderRow=()=>demo.state.records.find(r=>r.id===ids.order)
 try{
  // Who can receive.
  {
@@ -192,6 +199,232 @@ try{
    await code(page,'B-02');await code(page,'UNI-TIE-OS');await qtyIs(page,'UNI-TIE-OS','B-02',1)
    await page.getByText('1 bin · 1 unit').waitFor()
    console.log('✓ without an order any item is taken')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Review grouped by bin with the order summary and the reference; offline, Post waits; post; Posted; History, Purchasing, Activity.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser)
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L');await code(page,'UNI-SWT-L')
+   await code(page,'B-04');await code(page,'UNI-CAP-OS')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('heading',{name:'Review delivery',level:1}).waitFor()
+   await page.getByText(PO+' · Northline Apparel · 2 bins · 3 units').waitFor()
+   assert.match(await page.getByRole('region',{name:'Bin 2 · B-02'}).textContent(),/Black sweater · L.*2/)
+   assert.match(await page.getByRole('region',{name:'Bin 4 · B-04'}).textContent(),/Cap · One size.*1/)
+   await page.getByText('This delivery: 3 units on 2 of 3 lines. After posting, 3 lines still to come: Black sweater · L (8), Cap · One size (19), Toque · One size (10).').waitFor()
+   const slip=page.getByLabel('Packing slip or delivery note')
+   assert.equal(await slip.getAttribute('maxlength'),'40')
+   await slip.fill('PS-5531')
+   await until(async()=>(await savedDelivery(page,roles.issuer.id))?.reference==='PS-5531','the reference is saved as it is typed')
+   await context.setOffline(true)
+   await page.getByText("You're offline. Your delivery is saved on this phone. Post it when you're back online. Nothing posts by itself.").waitFor()
+   assert.equal(await page.getByRole('button',{name:'Post delivery'}).isEnabled(),false,'Post waits for signal')
+   await context.setOffline(false)
+   await until(()=>page.getByRole('button',{name:'Post delivery'}).isEnabled(),'Post comes back with signal')
+   console.log('✓ Review: grouped by bin, the order summary, the reference saved as typed; offline, Post waits')
+   const moves0=demo.state.movements.length
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByRole('heading',{name:'Delivery received',level:1}).waitFor()
+   await page.getByText('Received 3 units into 2 bins. '+PO+' is now partly received: 3 lines still to come.').waitFor()
+   await page.getByText('Black sweater · L → B-02').waitFor()
+   await page.getByText('Cap · One size → B-04').waitFor()
+   await page.getByText('Reason '+PO+' · PS-5531. Recorded in Movements.').waitFor()
+   assert.equal(demo.state.movements.length,moves0+2,'one movement per line')
+   assert.deepEqual([orderRow().data.status,orderRow().data.received],['partial',{[ids.sku['UNI-SWT-L']]:2,[ids.sku['UNI-CAP-OS']]:1}])
+   await until(async()=>(await savedDelivery(page,roles.issuer.id))===null,'the posted delivery is removed from the phone')
+   console.log('✓ post: Posted shows the totals, the order status, each line and the reason; the order figures update')
+   await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-SWT-L'])
+   await page.getByRole('dialog').getByText('Received 2 into B-02 · '+PO+' · PS-5531').waitFor()
+   await page.goto(demo.url+'/__demo?role=manager');await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
+   await page.goto(demo.url+'/#/purchasing')
+   await page.getByText('2/10',{exact:true}).waitFor()
+   await page.getByText('Partly received').waitFor()
+   assert.equal(await page.getByText('Partly issued').count(),0,'an order never reads "Partly issued"')
+   await page.goto(demo.url+'/#/activity?q=ps-5531')
+   await page.getByRole('heading',{name:'Activity',level:1}).waitFor()
+   await page.getByText('Received stock').locator('visible=true').first().waitFor()
+   await page.getByText('3 units · 2 bins · PS-5531').locator('visible=true').first().waitFor()
+   console.log('✓ History names the bin, order and reference; Purchasing shows 2/10 and Partly received; Activity finds the delivery by its reference')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // Purchasing-only staff: part of the order, then the rest. The order closes and leaves the list.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,{role:'buyer'})
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L');await type(page,'UNI-SWT-L','B-02',4)
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText('Received 4 units into 1 bin. '+PO+' is now partly received: 3 lines still to come.').waitFor()
+   await page.getByText('Reason '+PO+'. Recorded on '+PO+'.').waitFor()
+   await page.getByRole('button',{name:'Receive another delivery'}).click()
+   const order=page.getByRole('button',{name:new RegExp(PO)})
+   await until(async()=>/4 of 40 units received/.test(await order.textContent()),'the start list shows the new figures')
+   assert.match(await order.textContent(),/Partly received/)
+   await pickOrder(page)
+   await code(page,'B-04')
+   await code(page,'UNI-SWT-L');await type(page,'UNI-SWT-L','B-04',6)
+   await code(page,'UNI-CAP-OS');await type(page,'UNI-CAP-OS','B-04',20)
+   await code(page,'UNI-TQE-OS');await type(page,'UNI-TQE-OS','B-04',10)
+   await page.getByRole('button',{name:'Order · 0 of 3 lines to come'}).waitFor()
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByText('This delivery: 36 units on 3 of 3 lines. After posting, the order is complete.').waitFor()
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText('Received 36 units into 1 bin. '+PO+' is now fully received.').waitFor()
+   assert.equal(orderRow().data.status,'received');assert.ok(orderRow().closed_at,'the order is closed')
+   await page.getByRole('button',{name:'Receive another delivery'}).click()
+   await page.getByText('No open purchase orders.').waitFor()
+   console.log('✓ purchasing-only staff receive part, then the rest: Recorded on the order; it closes and leaves the list')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A lost answer, a 502 and a 500: the list stays locked, also through a reload; Try again posts it once.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser)
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L');await code(page,'UNI-CAP-OS')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   const moves0=demo.state.movements.length
+   await page.route(BATCH,async r=>{await r.fetch();await r.abort()})
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText(NO_ANSWER).waitFor()
+   assert.equal(demo.state.movements.length,moves0+2,'the server recorded the delivery')
+   await page.reload()
+   await page.getByText(NO_ANSWER).waitFor()
+   await page.unroute(BATCH)
+   await page.goto(demo.url+'/#/scan')
+   await page.getByText('Receiving '+PO+' may already have posted').waitFor()
+   await page.getByText(/^2 lines · sent .+, no answer yet$/).waitFor()
+   await page.getByRole('button',{name:'Discard'}).click()
+   await page.getByRole('alertdialog').getByText('This delivery may already have posted. Discarding removes it from this phone only.').waitFor()
+   await page.getByRole('alertdialog').getByRole('button',{name:'Keep it'}).click()
+   await page.getByRole('button',{name:'Continue'}).click()
+   await page.getByText(NO_ANSWER).waitFor()
+   await page.getByRole('button',{name:'Try again'}).click()
+   await page.getByText('Received 2 units into 1 bin. '+PO+' is now partly received: 3 lines still to come.').waitFor()
+   assert.equal(demo.state.movements.length,moves0+2,'the retry posted nothing more')
+   console.log('✓ a lost answer stays locked through a reload; the Scan page says it may have posted; Try again posts nothing twice')
+   await page.getByRole('button',{name:'Receive another delivery'}).click()
+   await pickOrder(page)
+   await code(page,'B-02');await code(page,'UNI-TQE-OS')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   const moves1=demo.state.movements.length
+   let hits=0
+   const settled=async n=>{for(let i=0;i<200;i++){if(hits===n&&await page.getByRole('button',{name:'Try again'}).isEnabled({timeout:100}).catch(()=>false)&&await page.getByText(NO_ANSWER).isVisible())return;await page.waitForTimeout(50)}throw new Error('no settled locked view after answer '+n)}
+   await page.route(BATCH,r=>{hits++;return r.fulfill({status:502,contentType:'text/html',body:'<html><body>502 Bad gateway</body></html>'})})
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await settled(1)
+   await page.reload()
+   await page.getByText(NO_ANSWER).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Post delivery'}).count(),0,'a 502 leaves the list locked after a reload')
+   await page.unroute(BATCH)
+   await page.route(BATCH,r=>{hits++;return r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'Something went wrong'})})})
+   await page.getByRole('button',{name:'Try again'}).click()
+   await settled(2)
+   assert.equal(await page.getByRole('button',{name:'Back to receiving'}).count(),0,'no way back to editing after a 500')
+   assert.equal(demo.state.movements.length,moves1,'neither error reached the server')
+   await page.unroute(BATCH)
+   await page.getByRole('button',{name:'Try again'}).click()
+   await page.getByRole('heading',{name:'Delivery received',level:1}).waitFor()
+   assert.equal(demo.state.movements.length,moves1+1,'Try again posts once')
+   console.log('✓ a 502 or a 500 keeps the list locked, also after a reload; Try again posts it once')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // The order changed meanwhile: part of it was received elsewhere (mark, lower, post), or it was closed (without the order; or discard).
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser)
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L');await code(page,'UNI-SWT-L');await code(page,'UNI-SWT-L')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   orderRow().data.received={[ids.sku['UNI-SWT-L']]:9}
+   const moves0=demo.state.movements.length
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText('Someone received part of '+PO+' while you were working. Nothing was posted. Black sweater · L: 9 of 10 now received, so only 1 more fit. Change the marked lines, then post again.').waitFor()
+   await page.getByText('Only 1 more fit',{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Post delivery'}).isEnabled(),false,'Post waits until the marked lines fit')
+   assert.equal(demo.state.movements.length,moves0,'nothing was posted')
+   await page.getByRole('button',{name:'Back to receiving'}).click()
+   await page.getByText('Only 1 more fit',{exact:true}).waitFor()
+   await type(page,'UNI-SWT-L','B-02',1)
+   await until(async()=>await page.getByText('Only 1 more fit',{exact:true}).count()===0,'the mark clears once the item fits')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText('Received 1 unit into 1 bin. '+PO+' is now partly received: 2 lines still to come.').waitFor()
+   console.log('✓ over-receipt: the figures update, the line is marked, lowered, then posted')
+   await page.getByRole('button',{name:'Receive another delivery'}).click()
+   await pickOrder(page)
+   await code(page,'B-04');await code(page,'UNI-SWT-L')
+   await page.getByText('Nothing more of Black sweater · L is still to come on '+PO+'.').waitFor()
+   await code(page,'UNI-TQE-OS')
+   await page.getByRole('button',{name:'Review',exact:true}).click()
+   orderRow().closed_at=new Date().toISOString();orderRow().data.status='cancelled'
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText(PO+' was closed while you were working. Nothing was posted.').waitFor()
+   await page.getByRole('button',{name:'Receive without the order'}).click()
+   await page.getByText('No purchase order · 1 bin · 1 unit').waitFor()
+   await page.getByRole('button',{name:'Post delivery'}).click()
+   await page.getByText('Received 1 unit into 1 bin.',{exact:true}).waitFor()
+   await page.getByText('Reason Delivery received. Recorded in Movements.').waitFor()
+   console.log('✓ order closed: inventory staff receive without it, as Delivery received')
+   await context.close()
+   const buyer=await open(browser,{role:'buyer'})
+   await startOrder(buyer.page)
+   await code(buyer.page,'B-02');await code(buyer.page,'UNI-CAP-OS')
+   await buyer.page.getByRole('button',{name:'Review',exact:true}).click()
+   orderRow().closed_at=new Date().toISOString()
+   await buyer.page.getByRole('button',{name:'Post delivery'}).click()
+   await buyer.page.getByText(PO+' was closed while you were working. Nothing was posted.').waitFor()
+   assert.equal(await buyer.page.getByRole('button',{name:'Receive without the order'}).count(),0,'purchasing-only staff cannot drop the order')
+   assert.equal(await buyer.page.getByRole('button',{name:'Post delivery'}).isEnabled(),false)
+   await buyer.page.getByRole('button',{name:'Discard'}).click()
+   const dd=buyer.page.getByRole('alertdialog',{name:'Discard this delivery?'})
+   await dd.getByText('The 1 line saved on this phone for '+PO+' will be deleted.').waitFor()
+   await dd.getByRole('button',{name:'Discard'}).click()
+   await buyer.page.getByRole('heading',{name:'Scan',level:1}).waitFor()
+   await until(async()=>(await savedDelivery(buyer.page,roles.buyer.id))===null,'the delivery is removed from the phone')
+   console.log('✓ order closed: purchasing-only staff can only discard')
+   await buyer.context.close()
+  }finally{await browser.close()}
+ }
+ // A count and a delivery saved together (desktop, where Sign out is in the sidebar): two banners, and sign-out names both.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,{options:{viewport:{width:1280,height:800},isMobile:false,hasTouch:false}})
+   await startOrder(page)
+   await code(page,'B-02');await code(page,'UNI-SWT-L')
+   await until(async()=>(await savedDelivery(page,roles.issuer.id))?.lines?.length===1,'the delivery is saved')
+   const count={version:1,id:'00000000-0000-4000-8000-00000000c0c0',location:ids.shelfB,locationLabel:'Shelf B · SH-B',startedAt:new Date().toISOString(),expected:{},lines:[],inspection:0}
+   await page.evaluate(([key,value])=>new Promise((ok,fail)=>{const r=indexedDB.open('guardium-checks',1);r.onerror=()=>fail(r.error);r.onsuccess=()=>{const db=r.result,t=db.transaction('local','readwrite');t.objectStore('local').put(value,key);t.oncomplete=()=>{db.close();ok()};t.onerror=()=>fail(t.error)}}),['scan-draft:'+roles.issuer.id,count])
+   await page.goto(demo.url+'/#/scan')
+   await page.getByText("Counting Shelf B · SH-B isn't finished").waitFor()
+   await page.getByText('Receiving '+PO+" isn't finished").waitFor()
+   await page.getByRole('button',{name:'Sign out'}).click()
+   const warn=page.getByRole('alertdialog',{name:"A count and a delivery aren't posted yet"})
+   await warn.getByText('Your count of Shelf B · SH-B stays on this phone for the next time you sign in. Your delivery for '+PO+' stays on this phone for the next time you sign in.').waitFor()
+   await warn.getByRole('button',{name:'Stay signed in'}).click()
+   // The innermost element holding both the delivery banner's title and a Discard button is that banner.
+   const banner=page.locator('div',{has:page.getByText('Receiving '+PO+" isn't finished")}).filter({has:page.getByRole('button',{name:'Discard'})}).last()
+   await banner.getByRole('button',{name:'Discard'}).click()
+   const dd=page.getByRole('alertdialog',{name:'Discard this delivery?'})
+   await dd.getByText('The 1 line saved on this phone for '+PO+' will be deleted.').waitFor()
+   await dd.getByRole('button',{name:'Discard'}).click()
+   await until(async()=>await page.getByText('Receiving '+PO+" isn't finished").count()===0,'the delivery banner goes')
+   await page.getByText("Counting Shelf B · SH-B isn't finished").waitFor()
+   await page.getByRole('button',{name:'Sign out'}).click()
+   await page.getByRole('alertdialog',{name:"A count isn't posted yet"}).waitFor()
+   console.log('✓ a count and a delivery: two banners; sign-out names both; discarding the delivery leaves the count')
    await context.close()
   }finally{await browser.close()}
  }

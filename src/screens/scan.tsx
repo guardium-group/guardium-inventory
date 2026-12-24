@@ -11,7 +11,7 @@ import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
 import {Count,countBanner} from './count'
-import {Receive} from './receive'
+import {Receive,receiveBanner} from './receive'
 import {SavedListBanner} from '../components/scan-list'
 import {listKey} from '../lib/scan/list-store'
 import {normaliseCode} from '../lib/scan/codes'
@@ -75,6 +75,7 @@ function ScanHome({params}:{params:URLSearchParams}){
   <PageHeader title="Scan" description="Scan a label or a product barcode, or type the code." actions={<button type="button" onClick={back} className={buttonClass('outline')}><Icon name="left"/>Back</button>}/>
   <JobBar/>
   <SavedListBanner storageKey={listKey.count(staff.id)} job="count" describe={countBanner}/>
+  <SavedListBanner storageKey={listKey.receive(staff.id)} job="receive" describe={receiveBanner}/>
   <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
    <div>
     {camera==='blocked'&&<>

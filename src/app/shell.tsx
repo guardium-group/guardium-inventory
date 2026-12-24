@@ -50,14 +50,15 @@ function Account({onSignOut}:{onSignOut:()=>void}){
 
 export function Shell({active,title,counts,onSignOut,children}:{active:string;title:string;counts:Record<string,number>;onSignOut:()=>void;children:ReactNode}){
  const {online,lastLoaded,status,toast,dismissToast,failed,refresh,staff}=useWorkspace()
- const [drawer,setDrawer]=useState(false),[unsynced,setUnsynced]=useState(0),[countPlace,setCountPlace]=useState('')
- // Warn before signing out with site checks or a saved count that only exist on this device.
+ const [drawer,setDrawer]=useState(false),[unsynced,setUnsynced]=useState(0),[countPlace,setCountPlace]=useState(''),[delivery,setDelivery]=useState<{number?:string}|null>(null)
+ // Warn before signing out with site checks, a saved count or a saved delivery that only exist on this device.
  const requestSignOut=async()=>{
   const queue=await local<unknown[]>('checks:'+staff.id).catch(()=>undefined)
   const count=await local<{locationLabel:string}>(listKey.count(staff.id)).catch(()=>undefined)
-  if(queue?.length||count){setDrawer(false);setUnsynced(queue?.length??0);setCountPlace(count?(count.locationLabel||'a location'):'')}else onSignOut()
+  const receive=await local<{order?:{number?:string}}>(listKey.receive(staff.id)).catch(()=>undefined)
+  if(queue?.length||count||receive){setDrawer(false);setUnsynced(queue?.length??0);setCountPlace(count?(count.locationLabel||'a location'):'');setDelivery(receive?{number:receive.order?.number}:null)}else onSignOut()
  }
- const closeWarning=()=>{setUnsynced(0);setCountPlace('')}
+ const closeWarning=()=>{setUnsynced(0);setCountPlace('');setDelivery(null)}
  useEffect(()=>{setDrawer(false)},[active])
  return <div className="min-h-dvh bg-night lg:flex">
   <a href="#main" onClick={e=>{e.preventDefault();document.getElementById('main')?.focus()}} className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:font-semibold focus:text-ink">Skip to content</a>
@@ -97,12 +98,12 @@ export function Shell({active,title,counts,onSignOut,children}:{active:string;ti
    </main>
   </div>
   {/* Toasts sit at the top centre so they never cover panel footers, where the next action lives. */}
-  <Dialog.Root open={unsynced>0||!!countPlace} onOpenChange={o=>{if(!o)closeWarning()}}>
+  <Dialog.Root open={unsynced>0||!!countPlace||!!delivery} onOpenChange={o=>{if(!o)closeWarning()}}>
    <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-[80] bg-night/40"/>
     <Dialog.Content role="alertdialog" aria-describedby="signout-desc" className="fixed left-1/2 top-1/2 z-[90] w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-6 shadow-xl ring-1 ring-line">
-     <Dialog.Title className="font-display text-[18px] font-bold">{unsynced>0?<>{unsynced} site check{unsynced===1?' hasn’t':'s haven’t'} synced yet</>:"A count isn't posted yet"}</Dialog.Title>
-     <p id="signout-desc" className="mt-2 text-[14px] leading-relaxed text-muted">{[unsynced>0?(unsynced===1?'It stays':'They stay')+' on this device and sync the next time you sign in online.':'',countPlace?'Your count of '+countPlace+' stays on this phone for the next time you sign in.':'','Other cached data is removed when you sign out.'].filter(Boolean).join(' ')}</p>
+     <Dialog.Title className="font-display text-[18px] font-bold">{unsynced>0?<>{unsynced} site check{unsynced===1?' hasn’t':'s haven’t'} synced yet</>:countPlace&&delivery?"A count and a delivery aren't posted yet":countPlace?"A count isn't posted yet":"A delivery isn't posted yet"}</Dialog.Title>
+     <p id="signout-desc" className="mt-2 text-[14px] leading-relaxed text-muted">{[unsynced>0?(unsynced===1?'It stays':'They stay')+' on this device and sync the next time you sign in online.':'',countPlace?'Your count of '+countPlace+' stays on this phone for the next time you sign in.':'',delivery?'Your delivery'+(delivery.number?' for '+delivery.number:'')+' stays on this phone for the next time you sign in.':'','Other cached data is removed when you sign out.'].filter(Boolean).join(' ')}</p>
      <div className="mt-5 flex flex-wrap justify-end gap-2"><Dialog.Close className={buttonClass('outline')}>Stay signed in</Dialog.Close><button type="button" className={buttonClass('primary')} onClick={()=>{closeWarning();onSignOut()}}>Sign out anyway</button></div>
     </Dialog.Content>
    </Dialog.Portal>
