@@ -4,7 +4,7 @@ export type OrderData={lines:{item:string;quantity:number}[];received?:Record<st
 /** Ordered and received per item, ids lower-cased. An item listed on two lines is one figure: the sum of its lines. */
 export function orderFigures(data:OrderData):{ordered:Record<string,number>;received:Record<string,number>}{
  const ordered:Record<string,number>={},received:Record<string,number>={}
- for(const l of data.lines??[]){const k=l.item.toLowerCase();ordered[k]=(ordered[k]??0)+l.quantity}
+ for(const l of data.lines??[]){const k=l.item.toLowerCase();ordered[k]=(ordered[k]??0)+(Number(l.quantity)||0)}
  for(const [k,v] of Object.entries(data.received??{})){const id=k.toLowerCase();received[id]=(received[id]??0)+(Number(v)||0)}
  return {ordered,received}
 }

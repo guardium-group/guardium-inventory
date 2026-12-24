@@ -9,6 +9,10 @@ describe('order figures',()=>{
  test('an order with nothing received yet',()=>{
   expect(orderFigures({lines:[{item:'a',quantity:1}]})).toEqual({ordered:{a:1},received:{}})
  })
+ test('ordered quantities are read as numbers: text is converted, and a missing one counts as 0',()=>{
+  const lines=[{item:'a',quantity:'10'},{item:'A',quantity:'2'},{item:'b'}] as unknown as {item:string;quantity:number}[]
+  expect(orderFigures({lines})).toEqual({ordered:{a:12,b:0},received:{}})
+ })
  test('complete only when every item has received its total',()=>{
   expect(orderComplete({a:5,b:5},{a:5,b:4})).toBe(false)
   expect(orderComplete({a:5,b:5},{a:5,b:5})).toBe(true)
