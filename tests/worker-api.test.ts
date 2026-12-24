@@ -899,7 +899,6 @@ describe('count batch (test point 12)',()=>{
  })
 })
 
-// L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('receive batch (Release 3)',()=>{
  const V={buyer:id(4,1),bin:id(4,2),shelf:id(4,3),a:id(4,4),b:id(4,5),c:id(4,6),radio:id(4,7),supplier:id(4,8)}
  const route='POST /api/staff/movements/batch'
@@ -1060,6 +1059,7 @@ describe('receive batch (Release 3)',()=>{
  })
 })
 
+// L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.
  const noEntry:string[]=[]
