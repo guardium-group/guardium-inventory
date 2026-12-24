@@ -6,7 +6,7 @@ import {buttonClass,cn} from '../ui'
 import {Icon,type IconName} from '../components/icons'
 import {Sheet,SheetSection} from '../components/ui/sheet'
 import {Alert,Avatar,EmptyState,FilterSelect,KeyValue,PageHeader,Panel,SearchInput,SkeletonRows} from '../components/ui/kit'
-import {actionLabel,changesOf,countSummary,dayAfter,describeDetails,edmontonDayStart,fieldLabel,recordLabel} from '../lib/activity'
+import {actionLabel,changesOf,countSummary,dayAfter,describeDetails,edmontonDayStart,fieldLabel,receiveSummary,recordLabel} from '../lib/activity'
 import {formatDate,formatDateTime,formatTime} from '../lib/inventory'
 
 type Actor={id:string;name:string|null;email?:string}|{kind:'public'|'system'}
@@ -81,6 +81,7 @@ export function Activity({params}:{params:URLSearchParams}){
    return n+(n===1?' label':' labels')+' · '+ls.slice(0,3).map(l=>l.value).join(', ')+(ls.length>3?'…':'')
   }
   if(e.action==='count.post')return countSummary(d)||'No detail recorded'
+  if(e.action==='receive.post')return receiveSummary(d)||'No detail recorded'
   if(changesOf(d)){const l=describeDetails(d,find);return l.length?l.join(' · '):'No changes'}
   if(e.action.startsWith('stock.')&&d.quantity!==undefined)return '×'+d.quantity+' · '+(d.location?label(d.location):'')+(d.destination?' → '+label(d.destination):'')
   const bits=Object.entries(d).filter(([,v])=>['string','number','boolean'].includes(typeof v)).slice(0,4).map(([k,v])=>fieldLabel(k)+': '+v)

@@ -50,7 +50,7 @@ export function recordLabel(kind:string|null,id:string,data:Record<string,unknow
 }
 
 const stockLabels:Record<string,string>={receive:'Received stock',issue:'Issued stock',return:'Returned stock',transfer:'Moved stock',increase:'Increased stock',decrease:'Decreased stock',clear:'Cleared inspection',discard:'Discarded stock',consume:'Used stock',lost:'Marked lost',damaged:'Marked damaged'}
-const otherLabels:Record<string,string>={'item.barcode_add':'Linked a barcode','labels.printed':'Printed labels','staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees','count.post':'Counted stock'}
+const otherLabels:Record<string,string>={'item.barcode_add':'Linked a barcode','labels.printed':'Printed labels','staff.access':'Changed staff access','staff.temporary_password_reissued':'Reissued a temporary password','staff.initial_password':'Set first password','request.submitted':'Request submitted','request.approved':'Approved a request','request.declined':'Declined a request','order.cancel':'Cancelled an order','site.check':'Recorded a site check','retention.hold':'Held from deletion','retention.release':'Released hold','retention.run':'Retention run','notifications.on':'Turned on notifications','notifications.off':'Turned off notifications','import.employees':'Imported employees','count.post':'Counted stock','receive.post':'Received stock'}
 const exportLabels:Record<string,string>={employee:'employees',movement:'movements',audit:'activity',request:'requests',check:'site checks',gps:'locations'}
 /** Readable name for an audit action. Unknown actions read as the raw action. */
 export function actionLabel(action:string,details:unknown):string{
@@ -123,6 +123,17 @@ export function countSummary(details:unknown):string{
 export function countLine(details:unknown,target:string):string|null{
  const d=(details&&typeof details==='object'?details:{}) as Record<string,unknown>
  return typeof d.before==='number'&&typeof d.counted==='number'?`Counted ${target}: ${d.before} → ${d.counted}`:null
+}
+/** "38 units · 2 bins · PS-5531" for a posted delivery. Empty when the numbers are missing. */
+export function receiveSummary(details:unknown):string{
+ const d=(details&&typeof details==='object'?details:{}) as Record<string,unknown>,{units:u,bins:b,reference:r}=d
+ if(typeof u!=='number'||typeof b!=='number')return ''
+ return [`${u} ${u===1?'unit':'units'}`,`${b} ${b===1?'bin':'bins'}`,typeof r==='string'?r:''].filter(Boolean).join(' · ')
+}
+/** "Received 12 into A-03 · PO-7F3A · PS-5531" for a movement posted from a delivery list. `target` is "into <bin>" or the item. */
+export function receivedLine(quantity:number,details:unknown,target:string):string{
+ const d=(details&&typeof details==='object'?details:{}) as Record<string,unknown>
+ return [`Received ${quantity} ${target}`,typeof d.reason==='string'?d.reason:'',typeof d.reference==='string'?d.reference:''].filter(Boolean).join(' · ')
 }
 
 /** What happened in a stock movement, in words. Only issues and returns name the employee. */
