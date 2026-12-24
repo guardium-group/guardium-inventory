@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storyboard · Receive (Release 3) · Guardium Inventory</title>
+<style>
+@font-face{font-family:"Archivo Variable";src:url(../../../node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:"Mulish Variable";src:url(../../../node_modules/@fontsource-variable/mulish/files/mulish-latin-wght-normal.woff2) format("woff2");font-weight:200 1000}
+@font-face{font-family:"IBM Plex Mono";src:url(../../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2) format("woff2");font-weight:400}
+@font-face{font-family:"IBM Plex Mono";src:url(../../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2) format("woff2");font-weight:500}
+:root{--night:#0a0c10;--paper:#f4f2ee;--line:#e5e7eb;--line2:#d1d5db;--muted:#4b5563;--guardium:#d1000b;--note:#1d4ed8}
+*{box-sizing:border-box}
+body{margin:0;background:#e7e4de;color:var(--night);font:15px/1.5 "Mulish Variable",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.d{font-family:"Archivo Variable",system-ui,sans-serif}.m{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.eb{font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase}
+.doc{max-width:1560px;margin:0 auto;padding:40px 32px 96px}
+.hero{background:var(--night);color:#fff;border-radius:20px;padding:32px 36px;display:grid;grid-template-columns:1.3fr 1fr;gap:32px}
+.hero h1{font-family:"Archivo Variable";font-weight:800;font-size:40px;letter-spacing:-.03em;margin:6px 0 10px;line-height:1.05}
+.hero p{color:#cfd3da;margin:6px 0;font-size:14.5px}
+.hero .eb{color:#ff6b70}
+.legend{background:#16181e;border-radius:14px;padding:18px 20px;font-size:13.5px;color:#cfd3da}
+.legend b{color:#fff}
+.legend ul{margin:8px 0 0;padding-left:18px}.legend li{margin:4px 0}
+.newtag{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;background:var(--note);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.06em;vertical-align:middle}
+.sec{margin-top:64px}
+.sec>h2{font-family:"Archivo Variable";font-weight:800;font-size:28px;letter-spacing:-.02em;margin:4px 0 6px}
+.sec>.eb{color:#8a1018}
+.lead{max-width:900px;color:#374151;margin:0}
+.frames{display:flex;flex-wrap:wrap;gap:40px 30px;align-items:flex-start;margin-top:28px}
+figure.f{margin:0;width:360px}
+figcaption{margin-top:14px}
+figcaption .no{font-family:"IBM Plex Mono";font-size:12px;color:var(--note);font-weight:500}
+figcaption h3{font-family:"Archivo Variable";font-size:16.5px;font-weight:700;margin:2px 0 4px;letter-spacing:-.01em}
+figcaption p,figcaption li{font-size:13px;color:#374151;margin:3px 0;line-height:1.45}
+figcaption ul{margin:4px 0 0;padding-left:16px}
+.phone{width:360px;height:740px;border-radius:42px;border:9px solid #16181d;background:#fff;overflow:hidden;position:relative;box-shadow:0 34px 60px -34px rgba(10,12,16,.55);display:flex;flex-direction:column}
+.status{height:28px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:4px 24px 0;font-size:12px;font-weight:800;background:#fff}
+.status.dk{background:#0e1014;color:#fff}
+/* app */
+.top{height:56px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid var(--line);background:#fff}
+.ib{width:44px;height:44px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--night);position:relative;flex:none}
+.ib.on{background:var(--night);color:#fff}
+.ring{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--note)}
+.gm{width:32px;height:32px;margin:0 2px}
+.ttl{font-family:"Archivo Variable";font-weight:700;font-size:15px;letter-spacing:-.01em}.ttl span{color:var(--muted)}
+.live{width:8px;height:8px;border-radius:50%;background:#10b981;margin:0 4px}
+.live.off{background:#a8a29e}
+.grow{flex:1}
+.body{flex:1;min-height:0;background:var(--paper);position:relative;display:flex;flex-direction:column}
+.pad{padding:16px}
+.ph1{font-family:"Archivo Variable";font-weight:800;font-size:24px;letter-spacing:-.03em;margin:0}
+.muted{color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;font-weight:650;font-size:14px;height:44px;padding:0 18px;white-space:nowrap;border:0;font-family:inherit;color:var(--night);background:transparent}
+.btn.p{background:var(--night);color:#fff}
+.btn.o{background:#fff;box-shadow:inset 0 0 0 1px var(--line2)}
+.btn.r{background:#fff;box-shadow:inset 0 0 0 1px #fca5a5;color:#991b1b}
+.btn.dk{background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
+.btn.sm{height:36px;padding:0 14px;font-size:13px}
+.btn.w{width:100%}
+.btn.dis{opacity:.45}
+.badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:650;white-space:nowrap}
+.badge i{width:6px;height:6px;border-radius:50%}
+.b-green{background:#ecfdf5;color:#064e3b;box-shadow:inset 0 0 0 1px #a7f3d0}.b-green i{background:#10b981}
+.b-amber{background:#fffbeb;color:#78350f;box-shadow:inset 0 0 0 1px #fde68a}.b-amber i{background:#f59e0b}
+.b-red{background:#fef2f2;color:#7f1d1d;box-shadow:inset 0 0 0 1px #fecaca}.b-red i{background:#ef4444}
+.b-indigo{background:#eef2ff;color:#312e81;box-shadow:inset 0 0 0 1px #c7d2fe}.b-indigo i{background:#6366f1}
+.b-gray{background:#f5f5f4;color:#44403c;box-shadow:inset 0 0 0 1px #e7e5e4}.b-gray i{background:#a8a29e}
+.b-blue{background:#eff6ff;color:#1e3a8a;box-shadow:inset 0 0 0 1px #bfdbfe}.b-blue i{background:#3b82f6}
+.search{height:44px;border-radius:999px;border:1px solid var(--line2);background:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;color:var(--muted);font-size:14px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+.panel{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.li{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:64px;border-bottom:1px solid var(--line);background:#fff}
+.li:last-child{border-bottom:0}
+.li .nm{flex:1;min-width:0}.li .nm b{display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sku{font-family:"IBM Plex Mono";font-size:11.5px;color:var(--muted)}
+.big{font-family:"Archivo Variable";font-weight:800;font-size:22px;line-height:1;text-align:right}
+.big small{display:block;font-family:"Mulish Variable";font-size:11px;font-weight:500;color:var(--muted);margin-top:2px}
+/* sheet */
+.sh{position:absolute;inset:0;background:#fff;display:flex;flex-direction:column;z-index:5}
+.shh{padding:12px 20px 12px;border-bottom:1px solid var(--line)}
+.chip{font-family:"IBM Plex Mono";font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;min-height:32px}
+.sht{font-family:"Archivo Variable";font-size:20px;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:2px 0 0}
+.sub{font-size:13px;color:var(--muted);margin-top:3px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.tile{background:var(--paper);border-radius:8px;padding:7px 12px}.tile p{margin:0;font-size:12px;color:var(--muted)}.tile b{font-family:"Archivo Variable";font-size:22px;font-weight:800}
+.shb{flex:1;min-height:0;overflow:hidden}
+.ss{padding:12px 20px;border-bottom:1px solid var(--line)}
+.ss .lab{display:flex;justify-content:space-between;color:var(--muted)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:40px;font-size:14px;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.shf{border-top:1px solid var(--line);background:#fff;padding:12px 16px 18px;display:flex;gap:8px;flex-wrap:wrap}
+.shf .btn{flex:1}
+.shf.col{flex-direction:column}.shf.col .btn{flex:none}
+.alert{border-radius:10px;padding:11px 13px;font-size:13.5px;display:flex;gap:10px;line-height:1.42;align-items:flex-start}
+.alert .ic{margin-top:2px;flex:none}
+.alert b{display:block}
+.a-warn{background:#fffbeb;color:#78350f;box-shadow:inset 0 0 0 1px #fde68a}
+.a-err{background:#fef2f2;color:#7f1d1d;box-shadow:inset 0 0 0 1px #fecaca}
+.a-off{background:#f5f5f4;color:#292524;box-shadow:inset 0 0 0 1px #d6d3d1}
+.a-ok{background:#ecfdf5;color:#064e3b;box-shadow:inset 0 0 0 1px #a7f3d0}
+.a-info{background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+.fl{font-size:13.5px;font-weight:650;display:block;margin:14px 0 6px}
+.inp{height:44px;border:1px solid var(--line2);border-radius:8px;padding:0 12px;display:flex;align-items:center;font-size:14px;background:#fff;gap:8px}
+.hint{font-size:12.5px;color:var(--muted);margin-top:5px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 12px;border-radius:999px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line);font-family:"IBM Plex Mono";font-size:12.5px}
+.pill .x{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+/* camera */
+.cam{position:relative;flex:1;min-height:0;background:radial-gradient(130% 85% at 50% 38%,#4a4e57 0%,#25282f 52%,#0e1014 100%);overflow:hidden}
+.cam .shelf{position:absolute;left:-10%;right:-10%;height:16px;background:#1a1c21;box-shadow:0 2px 0 #2c3038}
+.vf{position:absolute;left:50%;top:42%;width:270px;height:178px;transform:translate(-50%,-50%)}
+.vf>span{position:absolute;width:30px;height:30px;border:4px solid #fff;border-radius:2px}
+.vf>span:nth-child(1){left:0;top:0;border-right:0;border-bottom:0;border-top-left-radius:12px}
+.vf>span:nth-child(2){right:0;top:0;border-left:0;border-bottom:0;border-top-right-radius:12px}
+.vf>span:nth-child(3){left:0;bottom:0;border-right:0;border-top:0;border-bottom-left-radius:12px}
+.vf>span:nth-child(4){right:0;bottom:0;border-left:0;border-top:0;border-bottom-right-radius:12px}
+.vf.ok>span{border-color:#34d399}
+.vf.ok{box-shadow:0 0 0 2000px rgba(16,185,129,.10)}
+.tagcard{position:absolute;left:50%;top:50%;background:#fff;border-radius:6px;padding:10px 12px 6px;transform:translate(-50%,-50%) rotate(-3deg);box-shadow:0 10px 26px rgba(0,0,0,.45);text-align:center}
+.tagcard .t{font-size:9px;color:#333;margin-bottom:4px;font-weight:700;letter-spacing:.04em}
+.tagcard .v{font-family:"IBM Plex Mono";font-size:10px;margin-top:2px}
+.hintpill{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(10,12,16,.72);color:#fff;font-size:13px;padding:8px 14px;border-radius:999px;white-space:nowrap;font-weight:600}
+.camctl{position:absolute;left:0;right:0;bottom:0;padding:14px 14px 18px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(transparent,rgba(0,0,0,.72) 30%)}
+.camctl .r{display:flex;gap:8px}.camctl .r .btn{flex:1}
+.torch{position:absolute;right:14px;top:62px;width:44px;height:44px;border-radius:50%;background:rgba(10,12,16,.6);color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.found{position:absolute;left:12px;right:12px;bottom:14px;background:#fff;border-radius:14px;padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 18px 40px -16px rgba(0,0,0,.6)}
+.found .ok{width:36px;height:36px;border-radius:50%;background:#10b981;color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.jobs{display:flex;gap:8px;overflow:hidden}
+.job{flex:1;min-width:0;height:56px;border-radius:12px;font-size:11.5px !important;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12.5px;font-weight:650;gap:2px}
+.job.soon{opacity:.38}
+/* count */
+.ctx{background:#fff;border-bottom:1px solid var(--line);padding:10px 16px}
+.ctx .t{font-family:"Archivo Variable";font-weight:700;font-size:16px;letter-spacing:-.01em}
+.mini{height:150px;flex:none;position:relative;background:radial-gradient(130% 85% at 50% 38%,#4a4e57 0%,#25282f 52%,#0e1014 100%);overflow:hidden}
+.mini .vf{width:200px;height:96px;top:50%}
+.mini .vf>span{width:22px;height:22px;border-width:3px}
+.ln{display:flex;align-items:center;gap:8px;padding:8px 12px 8px 16px;background:#fff;border-bottom:1px solid var(--line)}
+.ln .nm{flex:1;min-width:0}.ln .nm b{display:block;font-size:14px;line-height:1.25}
+.ln.flash{background:#ecfdf5;box-shadow:inset 3px 0 0 #10b981}
+.ln.bad{background:#fef2f2;box-shadow:inset 3px 0 0 #ef4444}
+.st{display:flex;align-items:center;gap:2px;flex:none}
+.st .sq{width:44px;height:44px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--night)}
+.st .q{min-width:38px;text-align:center;font-family:"Archivo Variable";font-weight:800;font-size:20px}
+.cnt-foot{border-top:1px solid var(--line);background:#fff;padding:10px 16px 16px;display:flex;gap:8px;align-items:center}
+table.rv{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff}
+table.rv th{font-size:11.5px;color:var(--muted);font-weight:650;text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);background:#faf9f7}
+table.rv th:first-child,table.rv td:first-child{text-align:left;padding-left:16px}
+table.rv td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+table.rv td b{font-weight:700}
+.up{color:#065f46;font-weight:800}.dn{color:#991b1b;font-weight:800}.eq{color:var(--muted)}
+.ns{background:#fffbeb}
+.dialog{position:absolute;inset:0;background:rgba(10,12,16,.5);display:flex;align-items:flex-end;z-index:9}
+.dialog .card{background:#fff;border-radius:18px 18px 0 0;padding:18px 18px 22px;width:100%}
+.dialog h4{font-family:"Archivo Variable";font-size:18px;margin:0 0 6px;letter-spacing:-.01em}
+.slots{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:8px}
+.slot{height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;box-shadow:inset 0 0 0 1px var(--line2);background:#fff}
+.slot.used{background:repeating-linear-gradient(45deg,#f5f5f4,#f5f5f4 6px,#ebe9e6 6px,#ebe9e6 12px);color:#a8a29e}
+.slot.start{background:#fff;box-shadow:inset 0 0 0 2px var(--night);color:var(--night)}
+.slot.fill{background:#f4f2ee}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:999px;border:1px solid var(--line);background:var(--paper)}
+.seg span{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:999px;font-size:13px;font-weight:650;color:var(--muted)}
+.seg span.on{background:#fff;color:var(--night);box-shadow:0 1px 2px rgba(10,12,16,.08),inset 0 0 0 1px var(--line)}
+/* desktop */
+.desk{width:1180px;height:700px;border-radius:16px;border:1px solid #c9c5bd;overflow:hidden;display:flex;background:var(--paper);box-shadow:0 30px 60px -40px rgba(10,12,16,.5);position:relative}
+.side{width:236px;background:var(--night);color:#cfd3da;padding:18px 12px;flex:none}
+.side .wm{display:flex;align-items:center;gap:8px;color:#fff;font-family:"Archivo Variable";font-weight:700;padding:4px 8px 18px}
+.side .g{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#8b919c;padding:12px 10px 6px;font-weight:600}
+.side .n{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;border-radius:8px;font-size:14px;font-weight:600}
+.side .n.a{background:rgba(255,255,255,.08);color:#fff;box-shadow:inset 3px 0 0 #ff4d55}
+.dmain{flex:1;min-width:0;display:flex;flex-direction:column}
+.dtop{height:56px;display:flex;align-items:center;gap:10px;padding:0 24px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--muted)}
+.dbody{padding:22px 24px;flex:1;min-height:0}
+.dsheet{position:absolute;top:8px;bottom:8px;right:8px;width:500px;background:#fff;border-radius:16px;box-shadow:0 24px 60px -28px rgba(10,12,16,.55),0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden}
+.scrim{position:absolute;inset:0;background:rgba(10,12,16,.3)}
+/* labels */
+.printwrap{display:flex;gap:40px;flex-wrap:wrap;align-items:flex-start;margin-top:28px}
+.lbl{width:384px;height:192px;background:#fff;border-radius:8px;box-shadow:0 0 0 1px #d6d3cd,0 14px 30px -20px rgba(0,0,0,.45);position:relative;overflow:hidden}
+.lbl .q{position:absolute;left:10px;top:8px}
+.lbl .tx{position:absolute;left:122px;right:12px;top:16px}
+.lbl .tx b{display:block;font-family:"Archivo Variable";font-size:17px;line-height:1.15;letter-spacing:-.01em}
+.lbl .tx span{display:block;font-size:12.5px;color:#333;margin-top:3px}
+.lbl .bc{position:absolute;left:0;right:0;top:124px;text-align:center;line-height:0}
+.lbl .val{position:absolute;left:0;right:0;top:158px;text-align:center;font-family:"IBM Plex Mono";font-size:14px;font-weight:500;letter-spacing:.04em}
+.lbl .code-big{font-family:"Archivo Variable";font-weight:800;font-size:38px;letter-spacing:-.02em;line-height:1;margin-top:6px}
+.caplbl{font-size:12.5px;color:var(--muted);margin-top:8px;max-width:384px}
+.sheetp{width:408px;height:528px;background:#fff;position:relative;box-shadow:0 0 0 1px #d6d3cd,0 20px 40px -26px rgba(0,0,0,.5)}
+.sheetp .s{position:absolute;width:192px;height:96px;border-radius:5px;box-shadow:inset 0 0 0 1px #e5e2dc;overflow:hidden}
+.sheetp .s.used{background:repeating-linear-gradient(45deg,#f7f6f4,#f7f6f4 6px,#eeece8 6px,#eeece8 12px)}
+.sheetp .s .mq{position:absolute;left:5px;top:4px}
+.sheetp .s .mt{position:absolute;left:58px;top:9px;font-size:8.5px;font-weight:700;line-height:1.15;right:6px}
+.sheetp .s .mb{position:absolute;left:0;right:0;top:62px;text-align:center;line-height:0}
+.sheetp .s .mv{position:absolute;left:0;right:0;top:79px;text-align:center;font-family:"IBM Plex Mono";font-size:7.5px}
+.sheetp .s .pn{position:absolute;right:5px;bottom:3px;font-size:9px;color:#a8a29e;font-weight:700;z-index:2;background:#fff;border-radius:3px;padding:0 2px}
+/* inventory table */
+table.inv{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;font-size:13.5px;margin-top:20px;box-shadow:0 0 0 1px var(--line)}
+table.inv th{background:#faf9f7;text-align:left;font-size:12px;color:var(--muted);padding:10px 14px;border-bottom:1px solid var(--line)}
+table.inv td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+table.inv td:first-child{font-family:"IBM Plex Mono";font-size:12.5px;white-space:nowrap}
+.check{background:#fff;border-radius:14px;padding:20px 24px;margin-top:20px;box-shadow:0 0 0 1px var(--line)}
+.check h3{font-family:"Archivo Variable";margin:0 0 6px}
+.check li{margin:5px 0;font-size:14px}
+.ic{flex:none}
+/* label, 4 x 2 in drawn at 96 px per CSS inch (1 px = 0.265 mm) */
+.L{width:384px;height:192px;background:#fff;border-radius:10px;position:relative;overflow:hidden;color:#000;box-shadow:0 0 0 1px #d6d3cd,0 14px 30px -20px rgba(0,0,0,.45);flex:none}
+.Lx{position:absolute;left:16px;top:16px;width:246px;height:94px;display:flex;flex-direction:column}
+.Ln{font-family:"Archivo Variable";font-weight:700;font-size:15.5px;line-height:1.2;letter-spacing:-.01em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.Lh{font-family:"Archivo Variable";font-weight:800;font-size:56px;line-height:.9;letter-spacing:-.03em;margin-top:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.Lh.wrap{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:.95}
+.Lq{position:absolute;right:14px;top:14px;line-height:0}
+.Lr{position:absolute;left:16px;right:16px;top:116px;border-top:1px solid #000}
+.Lb{position:absolute;left:0;right:0;top:124px;text-align:center;line-height:0}
+.Lv{position:absolute;left:0;right:0;top:171px;text-align:center;font-family:"IBM Plex Mono";font-weight:500;font-size:12.5px;line-height:1;letter-spacing:.1em}
+.Lm{transform:scale(.5);transform-origin:0 0;width:384px;height:192px}
+.Lm .L{box-shadow:none;border-radius:0}
+.camL{position:absolute;left:50%;top:50%;width:192px;height:96px;transform:translate(-50%,-50%) rotate(-3deg);border-radius:5px;overflow:hidden;box-shadow:0 10px 26px rgba(0,0,0,.45)}
+.labels4{display:grid;grid-template-columns:repeat(3,384px);gap:28px 32px;margin-top:28px}
+.toc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.toc a{display:block;background:#16181e;border-radius:12px;padding:12px 14px;color:#cfd3da;text-decoration:none;font-size:13px}
+.toc a b{display:block;color:#fff;font-family:"Archivo Variable";font-size:15px;margin-top:2px}
+
+.act{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--line);font-size:13.5px}
+.act th{text-align:left;font-size:12px;font-weight:700;color:var(--muted);padding:9px 14px;background:#faf9f7}
+.act td{padding:9px 14px;border-top:1px solid var(--line);vertical-align:top;line-height:1.35}
+.act tr.day td{background:var(--paper);font-weight:800;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:6px 14px}
+.act tr.sel td{background:#eef2ff}
+.act .pp{font-weight:650;white-space:nowrap}
+.act .t{font-family:"IBM Plex Mono";font-size:12.5px;color:var(--muted);white-space:nowrap}
+.fsel{height:40px;border-radius:999px;border:1px solid var(--line2);background:#fff;display:inline-flex;align-items:center;gap:6px;padding:0 14px;font-size:13.5px;white-space:nowrap;flex:none}
+.fsel .dn{color:var(--muted);font-size:11px}
+.ch{font-family:"IBM Plex Mono";font-size:12.5px}
+.ch s{color:var(--muted);text-decoration:line-through}
+.dtbl{width:100%;border-collapse:collapse;font-size:14px}
+.dtbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;padding:6px 0}
+.dtbl td{border-top:1px solid var(--line);padding:9px 8px 9px 0}
+.al{display:flex;gap:12px;padding:11px 16px;border-top:1px solid var(--line);align-items:flex-start}
+.al .ico{width:32px;height:32px;border-radius:50%;background:var(--paper);display:flex;align-items:center;justify-content:center;flex:none;color:var(--night)}
+.al b{display:block;font-size:14px;font-weight:650}
+.al span{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}
+.al .tm{margin-left:auto;font-family:"IBM Plex Mono";font-size:12px;color:var(--muted);white-space:nowrap}
+.rollout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:24px}
+.rcard{background:#fff;border-radius:14px;box-shadow:0 0 0 1px var(--line);padding:20px 22px}
+.rcard h3{font-family:"Archivo Variable";font-size:18px;margin:0 0 4px;letter-spacing:-.01em}
+.rcard .who{font-size:12.5px;color:var(--muted);margin:0 0 12px}
+.steps{list-style:none;margin:0;padding:0;counter-reset:st}
+.steps li{counter-increment:st;position:relative;padding:0 0 14px 40px;font-size:14px;line-height:1.45}
+.steps li:last-child{padding-bottom:0}
+.steps li::before{content:counter(st);position:absolute;left:0;top:-2px;width:26px;height:26px;border-radius:50%;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line2);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12.5px}
+.steps li::after{content:"";position:absolute;left:12.5px;top:26px;bottom:2px;width:1px;background:var(--line2)}
+.steps li:last-child::after{display:none}
+.steps li>b:first-child{display:block}
+.tagy{display:inline-flex;height:20px;align-items:center;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px;vertical-align:1px}
+.tagy.you{background:#fef3c7;color:#78350f}.tagy.me{background:#e0e7ff;color:#312e81}.tagy.auto{background:#f5f5f4;color:#44403c}
+.out li{margin:6px 0;font-size:14px}
+
+.binbar{display:flex;align-items:center;gap:10px;background:#fff;border-bottom:1px solid var(--line);padding:8px 12px 8px 16px}
+.binbar .k{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.binbar b{display:block;font-size:14px;line-height:1.2}
+.binbar.none b{color:var(--muted);font-weight:650}
+.grp{padding:7px 16px;background:var(--paper);border-bottom:1px solid var(--line);font-size:12px;font-weight:800;letter-spacing:.04em;color:var(--muted);display:flex;justify-content:space-between}
+.qb{min-width:56px;height:44px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line2);display:inline-flex;align-items:center;justify-content:center;font-family:"Archivo Variable";font-weight:800;font-size:18px;background:#fff}
+.toast{position:absolute;left:12px;right:12px;bottom:12px;background:var(--night);color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:600;z-index:4;box-shadow:0 14px 30px -14px rgba(0,0,0,.6)}
+.segw{padding:8px 12px;background:#fff;border-bottom:1px solid var(--line)}
+.segw .seg{display:flex}.segw .seg span{flex:1;justify-content:center;min-height:40px;padding:0 8px;font-size:12.5px}
+table.rv td.done{color:#065f46;font-weight:800}
+table.rv tr.bad td{background:#fef2f2}
+.sup{font-size:12.5px;color:var(--muted);padding:8px 16px;background:#fff;border-bottom:1px solid var(--line)}
+.ordli{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:#fff;min-height:64px}
+.ordli:last-child{border-bottom:0}
+.ordli .nm{flex:1;min-width:0}.ordli .nm b{display:block;font-size:14.5px}
+.or{display:flex;align-items:center;gap:10px;margin:14px 0 10px;color:var(--muted);font-size:12px;font-weight:700}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line2)}
+.figw{width:560px}
+</style>
+
+</head>
+<body>
+<div class="doc">
+
+<header class="hero">
+ <div>
+  <p class="eb">Storyboard · for sign-off before any code</p>
+  <h1>Receive (Release 3)</h1>
+  <p>Scan a delivery into its bins, against a purchase order or without one, and post it as one list. Built on the same posting core as Count: saved on the phone, locked while it's sent, and never posted twice.</p>
+  <p>Decided 23 Dec 2026: inventory or purchasing staff receive against orders · asset-tracked items use Record a movement · switch bins as you go · optional packing slip reference · supplier contact details shown.</p>
+  <p>23 December 2026 · not published</p>
+ </div>
+ <div class="legend">
+  <b>How to read this</b>
+  <ul>
+   <li><span class="newtag">NEW</span> and blue rings mark what this release adds.</li>
+   <li>One example runs through every frame: order <span class="m">PO-7F3A</span> from Northline Uniforms (5 lines), received into bins A-03 and A-04. Names, figures and contact details are examples.</li>
+   <li>Order numbers are shown the way the app already shows them (<span class="m">PO-</span> and the last 4 characters).</li>
+   <li>Copy follows the app: Canadian spelling, red only for problems, one filled black button per view.</li>
+  </ul>
+ </div>
+</header>
+
+<section class="sec">
+ <p class="eb">Release 3 screens</p>
+ <h2>Receive a delivery</h2>
+ <p class="lead">Pick the order (or none), scan a bin, scan what goes into it, switch bins as you go, review and post. Over-receipt and items off the order are refused as they're scanned, and again by the server when it posts.</p>
+ <div class="frames">
+
+  <figure class="f">
+   <div class="phone"><div class="status dk"><span>10:14</span><span>5G ▮</span></div><div class="top" style="background:#0e1014;border-color:#23262d;color:#fff"><span class="ib" style="color:#fff"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></span><span class="ttl" style="color:#fff">Scan</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="cam">
+  <div style="position:absolute;left:12px;right:12px;top:12px;z-index:3;display:flex;flex-direction:column;gap:8px">
+   <div class="alert a-info"><span style="flex:1"><b>Counting Bin A-03 isn't finished</b><span class="muted" style="font-size:13px">5 lines · saved on this phone 9:32</span></span><span style="display:flex;flex-direction:column;gap:4px;align-self:center"><span class="btn p sm">Continue</span><span class="btn sm" style="height:30px;font-size:12.5px;color:var(--muted)">Discard</span></span></div>
+   <div class="alert a-info ring"><span style="flex:1"><b>Receiving PO-7F3A isn't finished</b><span class="muted" style="font-size:13px">3 lines · saved on this phone 10:09</span></span><span style="display:flex;flex-direction:column;gap:4px;align-self:center"><span class="btn p sm">Continue</span><span class="btn sm" style="height:30px;font-size:12.5px;color:var(--muted)">Discard</span></span></div>
+  </div>
+  <div class="shelf" style="top:70%"></div>
+  <div class="vf" style="top:58%"><span></span><span></span><span></span><span></span></div>
+  <div class="camctl"><div class="jobs"><span class="job"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>Count</span><span class="job ring"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>Receive</span><span class="job soon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Issue</span><span class="job soon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>Move</span><span class="job soon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>Returns</span></div>
+   <div class="r"><span class="btn dk"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/></svg> Type a code</span><span class="btn dk"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.5"/></svg> Take a photo</span></div></div>
+ </div></div>
+   <figcaption><span class="no">3.1</span><h3>Scan page: Receive turns on</h3>
+    <ul><li><b>NEW</b> <b>Receive</b> on the job bar, for staff with the inventory or purchasing permission.</li><li>Each saved list has its own banner. A count and a delivery can both be in progress; each belongs to the signed-in staff member.</li><li>Continue and Discard work as in Count. A list that was sent with no answer says it <b>may already have posted</b> (3.10).</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive a delivery</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="body"><div class="pad" style="padding-bottom:8px">
+  <p class="ph1" style="font-size:21px">Which order is this delivery for?</p>
+  <p class="muted" style="font-size:13px;margin:4px 0 12px">Open orders, newest first. Loaded fresh when you start.</p>
+  <div class="search"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg> Order number or supplier</div></div>
+  <div style="padding:0 16px"><div class="panel">
+   <div class="ordli"><div class="nm"><b>PO-0B44 · Prairie Workwear</b><span class="muted" style="font-size:12.5px">4 lines · ordered 21 Dec</span></div><span class="badge b-blue"><i></i>Open</span></div>
+   <div class="ordli"><div class="nm"><b>PO-21C9 · Northline Uniforms</b><span class="muted" style="font-size:12.5px">2 lines · ordered 20 Dec</span></div><span class="badge b-blue"><i></i>Open</span></div>
+   <div class="ordli"><div class="nm"><b>PO-7F3A · Northline Uniforms</b><span class="muted" style="font-size:12.5px">5 lines · 6 of 54 units received · ordered 18 Dec</span></div><span class="badge b-amber"><i></i>Partly received</span></div>
+  </div>
+  <div class="or">or</div>
+  <span class="btn o w">No purchase order</span>
+  <p class="hint">Inventory staff only: deliveries without an order, and extras beyond one.</p></div>
+ </div></div>
+   <figcaption><span class="no">3.2</span><h3>Start: which order?</h3>
+    <ul><li>Search finds an order by <b>PO-7F3A</b>, by the 8-character number printed on order PDFs already sent, or by supplier.</li><li>Purchasing-only staff don't see <b>No purchase order</b>: they must pick an order.</li><li>Starting needs signal, so the received figures are current. After that the list works offline.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">Receiving PO-7F3A · Northline Uniforms</div><div class="sku">started 10:02 · saved on this phone</div></div>
+ <div class="binbar none"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span style="flex:1;min-width:0"><span class="k">Into</span><b>No bin yet</b></span><span class="btn o sm">Choose a bin</span></div>
+ <div class="mini"><div class="vf"><span></span><span></span><span></span><span></span></div><div class="hintpill" style="top:auto;bottom:10px;font-size:12px;padding:6px 12px">Scan the bin label first</div></div>
+ <div class="body">
+  <div class="alert a-err" style="margin:10px 12px"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Scan a bin label first.</b>Then the app knows where Shirt · XL goes. Nothing was added.</span></div>
+  <p class="muted" style="font-size:13.5px;padding:4px 16px;margin:0">Scan a bin label, then the items that go into it. Scan another bin label any time to switch.</p>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1">Nothing received yet</span><span class="btn p dis">Review</span></div></div>
+   <figcaption><span class="no">3.3</span><h3>Receiving: scan a bin first</h3>
+    <ul><li>Every line needs a bin, so an item scanned before any bin is refused with nothing added.</li><li><b>Choose a bin</b> picks one from a list when a label is missing or damaged.</li><li>Only rooms, shelves and bins. Deliveries to a client site use Record a movement.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">Receiving PO-7F3A · Northline Uniforms</div><div class="sku">started 10:02 · saved on this phone</div></div>
+ <div class="binbar"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span style="flex:1;min-width:0"><span class="k">Into</span><b>Bin 3 · A-03</b></span><span class="btn o sm">Change</span></div>
+ <div class="mini"><div class="vf ok"><span></span><span></span><span></span><span></span></div></div>
+ <div class="segw"><div class="seg"><span class="on">This delivery</span><span>Order · 3 of 5 lines to come</span></div></div>
+ <div class="body">
+  <div class="grp"><span>Bin 3 · A-03</span><span>18 units</span></div>
+  <div class="ln flash"><div class="nm"><b>Black long-sleeve shirt · XL</b><span class="sku">SHIRT-XL</span></div><span class="qb">12</span></div>
+  <div class="ln"><div class="nm"><b>Black long-sleeve shirt · L</b><span class="sku">SHIRT-L</span></div><span class="qb">6</span></div>
+  <div class="toast">Now receiving into Bin 4 · A-04</div>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1">1 bin · 18 units</span><span class="btn p">Review</span></div></div>
+   <figcaption><span class="no">3.4</span><h3>Receiving: this delivery</h3>
+    <ul><li>Each item scan adds one to that item in the current bin and flashes its line. Tap the figure to type a quantity, e.g. a carton of 12.</li><li>Scanning another bin label switches bins at once and says so (the toast). The same item can go into two bins as two lines.</li><li>Lines are grouped by bin, in the order the bins were first used.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">Receiving PO-7F3A · Northline Uniforms</div><div class="sku">started 10:02 · saved on this phone</div></div>
+ <div class="binbar"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span style="flex:1;min-width:0"><span class="k">Into</span><b>Bin 4 · A-04</b></span><span class="btn o sm">Change</span></div>
+ <div class="segw"><div class="seg"><span>This delivery</span><span class="on">Order · 2 of 5 lines to come</span></div></div>
+ <div class="sup">Northline Uniforms · 403-555-0142 · orders@northline.example</div>
+ <div class="body" style="background:#fff">
+  <table class="rv"><thead><tr><th>Item</th><th>Ordered</th><th>Before</th><th>Now</th><th>To come</th></tr></thead><tbody>
+  <tr><td><b>Shirt · XL</b><br><span class="sku">SHIRT-XL</span></td><td>12</td><td>0</td><td>12</td><td class="done">0 ✓</td></tr><tr><td><b>Shirt · L</b><br><span class="sku">SHIRT-L</span></td><td>12</td><td>6</td><td>6</td><td class="done">0 ✓</td></tr><tr><td><b>Sweater · XL</b><br><span class="sku">SWEATER-XL</span></td><td>6</td><td>0</td><td>–</td><td class="">6</td></tr><tr><td><b>Toque</b><br><span class="sku">TOQUE</span></td><td>20</td><td>0</td><td>20</td><td class="done">0 ✓</td></tr><tr><td><b>Jacket · XL</b><br><span class="sku">JACKET-XL</span></td><td>4</td><td>0</td><td>–</td><td class="">4</td></tr>
+  </tbody></table>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1">2 bins · 38 units</span><span class="btn p">Review</span></div></div>
+   <figcaption><span class="no">3.5</span><h3>Receiving: the order</h3>
+    <ul><li><b>Before</b>: received in earlier deliveries. <b>Now</b>: this delivery, across all bins. <b>To come</b>: what's left after this delivery.</li><li>The supplier's phone and email are shown, for calling about a short or wrong delivery.</li><li>With no order, this tab isn't shown.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">Receiving PO-7F3A · Northline Uniforms</div><div class="sku">started 10:02 · saved on this phone</div></div>
+ <div class="binbar"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span style="flex:1;min-width:0"><span class="k">Into</span><b>Bin 4 · A-04</b></span><span class="btn o sm">Change</span></div>
+ <div class="mini"><div class="vf"><span></span><span></span><span></span><span></span></div></div>
+ <div class="body">
+  <div class="alert a-err" style="margin:10px 12px"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>That's all 20 Toques still to come on PO-7F3A.</b>More can't be received on this order. Nothing was added.</span></div>
+  <div class="grp"><span>Bin 3 · A-03</span><span>18 units</span></div>
+  <div class="ln"><div class="nm"><b>Black long-sleeve shirt · XL</b><span class="sku">SHIRT-XL</span></div><span class="qb">12</span></div>
+  <div class="ln"><div class="nm"><b>Black long-sleeve shirt · L</b><span class="sku">SHIRT-L</span></div><span class="qb">6</span></div>
+  <div class="grp"><span>Bin 4 · A-04</span><span>20 units</span></div>
+  <div class="ln bad"><div class="nm"><b>Toque</b><span class="sku">TOQUE</span></div><span class="qb">20</span></div>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1">2 bins · 38 units</span><span class="btn p">Review</span></div></div>
+   <figcaption><span class="no">3.6</span><h3>Refused scans</h3>
+    <ul><li>More than is still to come is refused, scanned or typed. Extras go on a separate delivery with <b>No purchase order</b> (inventory staff).</li><li>Also refused, with nothing added:<ul><li>an item not on the order: "Cap isn't on PO-7F3A";</li><li>an asset-tracked item: "Radio handsets are tracked as individual assets. Receive them with Record a movement, one at a time";</li><li>a site's code.</li></ul></li><li>An unknown barcode works as in Count: link it to an item, or for purchasing-only staff "Ask inventory staff to link this barcode".</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></span><span class="ttl">Review delivery</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">PO-7F3A · Northline Uniforms</div><div class="sku">2 bins · 3 items · 38 units</div></div>
+ <div class="body" style="background:#fff">
+  <table class="rv"><thead><tr><th>Item</th><th>Received</th></tr></thead><tbody>
+   <tr><td colspan="2" style="text-align:left;background:#faf9f7;font-size:12px;font-weight:800;color:var(--muted)">Bin 3 · A-03</td></tr>
+   <tr><td><b>Shirt · XL</b><br><span class="sku">SHIRT-XL</span></td><td>12</td></tr>
+   <tr><td><b>Shirt · L</b><br><span class="sku">SHIRT-L</span></td><td>6</td></tr>
+   <tr><td colspan="2" style="text-align:left;background:#faf9f7;font-size:12px;font-weight:800;color:var(--muted)">Bin 4 · A-04</td></tr>
+   <tr><td><b>Toque</b><br><span class="sku">TOQUE</span></td><td>20</td></tr>
+  </tbody></table>
+  <div class="alert a-info" style="margin:12px"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>This delivery: 38 units on 3 of 5 lines. After posting, 2 lines still to come: Sweater · XL (6), Jacket · XL (4).</span></div>
+  <div style="padding:0 16px"><label class="fl" style="margin-top:4px">Packing slip or delivery note <span class="muted" style="font-weight:500">(optional)</span></label><div class="inp m">PS-5531</div></div>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1"></span><span class="btn p">Post delivery</span></div></div>
+   <figcaption><span class="no">3.7</span><h3>Review</h3>
+    <ul><li>Lines grouped by bin, with the order summary when there is one.</li><li>The reference is up to 40 characters. It's shown with the reason in History and found by Activity search.</li><li><b>Post delivery</b> needs signal and posts the whole list or nothing. The reason is <b>PO-7F3A</b>, or <b>Delivery received</b> with no order.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></span><span class="ttl">Review delivery</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">PO-7F3A · Northline Uniforms</div><div class="sku">2 bins · 3 items · 38 units</div></div>
+ <div class="body" style="background:#fff">
+  <div class="alert a-err" style="margin:12px"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Someone received part of PO-7F3A while you were working. Nothing was posted.</b>Toque: 10 of 20 now received, so only 10 more fit. Change the marked line, then post again.</span></div>
+  <table class="rv"><thead><tr><th>Item</th><th>Received</th></tr></thead><tbody>
+   <tr><td colspan="2" style="text-align:left;background:#faf9f7;font-size:12px;font-weight:800;color:var(--muted)">Bin 3 · A-03</td></tr>
+   <tr><td><b>Shirt · XL</b></td><td>12</td></tr>
+   <tr><td><b>Shirt · L</b></td><td>6</td></tr>
+   <tr><td colspan="2" style="text-align:left;background:#faf9f7;font-size:12px;font-weight:800;color:var(--muted)">Bin 4 · A-04</td></tr>
+   <tr class="bad"><td><b>Toque</b><br><span style="font-size:12.5px;color:#991b1b">Only 10 more fit</span></td><td><span class="qb" style="font-size:16px;min-width:48px;height:40px">20</span></td></tr>
+  </tbody></table>
+ </div>
+ <div class="cnt-foot"><span class="muted" style="font-size:13px;flex:1"></span><span class="btn p dis">Post delivery</span></div></div>
+   <figcaption><span class="no">3.8</span><h3>The order changed meanwhile</h3>
+    <ul><li>Another receipt on the same order can leave less room than this list needs. The server refuses the whole post, and the phone updates the order figures and marks the lines that no longer fit.</li><li>If the order was <b>closed or cancelled</b> meanwhile: "PO-7F3A was closed while you were working. Nothing was posted." Inventory staff get <b>Receive without the order</b>, which keeps the lines. Purchasing-only staff can only discard.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="body"><div class="pad">
+  <p class="ph1">Delivery received</p>
+  <div class="alert a-ok" style="margin:12px 0"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>Received 38 units into 2 bins. PO-7F3A is now partly received: 2 lines still to come.</span></div>
+  <div class="panel">
+   <div class="row" style="padding:0 14px"><span><b>Shirt · XL</b> → A-03</span><span class="m">+12</span></div>
+   <div class="row" style="padding:0 14px"><span><b>Shirt · L</b> → A-03</span><span class="m">+6</span></div>
+   <div class="row" style="padding:0 14px"><span><b>Toque</b> → A-04</span><span class="m">+20</span></div>
+  </div>
+  <p class="muted" style="font-size:12.5px;margin:10px 0 0">Reason PO-7F3A · PS-5531. Recorded in Movements.</p>
+  <div style="display:flex;flex-direction:column;gap:8px;margin-top:18px"><span class="btn p w">Receive another delivery</span><span class="btn o w">Done</span></div>
+ </div></div></div>
+   <figcaption><span class="no">3.9</span><h3>Posted</h3>
+    <ul><li>When the last line is complete: "PO-7F3A is now fully received" and the order closes, as it does today.</li><li>The Purchasing page shows the new received figures straight away.</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>✕ ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="ttl">Receive</span><span class="grow"></span><span class="live off"></span><span style="width:8px"></span></div>
+ <div class="ctx"><div class="t">Receiving PO-7F3A · Northline Uniforms</div><div class="sku">sent 10:21 · locked on this phone until it posts</div></div>
+ <div class="body">
+  <div class="alert a-warn" style="margin:10px 12px"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Couldn't reach the server, so this delivery may or may not have posted. Your list is saved and locked on this phone. Try again when you have signal.</span></div>
+  <div class="grp"><span>Bin 3 · A-03</span><span>18 units</span></div>
+  <div class="ln"><div class="nm"><b>Black long-sleeve shirt · XL</b></div><span class="m">12</span></div>
+  <div class="ln"><div class="nm"><b>Black long-sleeve shirt · L</b></div><span class="m">6</span></div>
+  <div class="grp"><span>Bin 4 · A-04</span><span>20 units</span></div>
+  <div class="ln"><div class="nm"><b>Toque</b></div><span class="m">20</span></div>
+ </div>
+ <div class="cnt-foot"><span class="btn o" style="flex:1">Discard</span><span class="btn p" style="flex:1">Try again</span></div></div>
+   <figcaption><span class="no">3.10</span><h3>No answer: locked</h3>
+    <ul><li>The same shared screen as Count: the list is locked before it's sent and stays locked, also after a reload, until a clear answer comes back.</li><li>Try again can't receive twice: the server replays the first post.</li><li>Discard warns: "This delivery may already have posted. Discarding removes it from this phone only."</li></ul></figcaption>
+  </figure>
+
+  <figure class="f">
+   <div class="phone"><div class="status"><span>10:14</span><span>5G ▮</span></div><div class="top"><span class="ib"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></span><span class="ttl">Catalogue</span><span class="grow"></span><span class="live"></span><span style="width:8px"></span></div>
+ <div class="body" style="background:#fff">
+  <div class="shh"><div class="chip">SHIRT-XL</div><p class="sht">Black long-sleeve shirt · XL</p></div>
+  <div class="ss"><div class="lab"><b style="color:var(--night)">History</b><span style="font-size:13px">View all</span></div>
+   <div class="row"><span>Received 12 into A-03 · PO-7F3A · PS-5531 · by K. Osei</span><span class="muted" style="white-space:nowrap">2 min</span></div>
+   <div class="row"><span>Counted in A-03: 0 → 4 · Opening count · by K. Osei</span><span class="muted" style="white-space:nowrap">1 d</span></div>
+   <div class="row"><span>Issued 1 to J. Avery · by M. Chen</span><span class="muted" style="white-space:nowrap">1 d</span></div>
+  </div>
+ </div></div>
+   <figcaption><span class="no">3.11</span><h3>History on an item</h3>
+    <ul><li>A receipt names the bin, the order and the reference. A bin's History names the item instead: "Received 12 Shirt · XL · PO-7F3A".</li><li>Older one-off receipts keep today's wording, "Received 12".</li></ul></figcaption>
+  </figure>
+
+  <figure class="f figw"><div style="background:#fff;border-radius:14px;box-shadow:0 0 0 1px var(--line);overflow:hidden">
+ <table class="act"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>
+  <tr class="day"><td colspan="3">Today</td></tr>
+  <tr class="sel"><td class="t">10:22</td><td class="pp">K. Osei</td><td><b>Received stock</b> · PO-7F3A<br><span class="muted">38 units · 2 bins · PS-5531</span></td></tr>
+  <tr><td class="t">09:40</td><td class="pp">K. Osei</td><td><b>Counted stock</b> · Bin A-03<br><span class="muted">2 increases · 1 decrease</span></td></tr>
+ </tbody></table></div>
+   <figcaption><span class="no">3.12</span><h3>Activity</h3>
+    <ul><li>One entry per delivery, on the order: units, bins and the reference.</li>
+    <li>Search finds it by <b>PS-5531</b> or <b>PO-7F3A</b>. "View all" on an item or a bin finds it too.</li>
+    <li>Under the <b>Stock</b> filter, with counts and single movements.</li></ul></figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="sec">
+ <p class="eb">Elsewhere in the app</p>
+ <h2>Small changes</h2>
+ <div class="rollout">
+  <div class="rcard"><h3>Permissions and visibility</h3><ul class="out">
+   <li>Inventory staff can receive against an order, here and in <b>Record a movement</b>, whose Purchase order field now shows for them too.</li>
+   <li>Inventory staff see open orders and their suppliers, including contact details, read-only. They don't get the Purchasing page; creating and cancelling orders stays with purchasing.</li>
+   <li>Purchasing-only staff can receive only against an order.</li></ul></div>
+  <div class="rcard"><h3>Order numbers match</h3><ul class="out">
+   <li>The order PDF prints <b>PO-7F3A</b>, the number the app shows, instead of the first 8 characters of the id.</li>
+   <li>Orders already sent with the old number can still be found by it in Receive.</li></ul></div>
+  <div class="rcard"><h3>Rollout</h3><ul class="out">
+   <li>No migration. Merge, then deploy.</li>
+   <li>The offline cache moves to v6, so each phone needs the same step as Release 2: with signal, open the app, close it fully, reopen it, and open Scan once.</li>
+   <li>First delivery: receive it against its order and check the Purchasing page.</li></ul></div>
+  <div class="rcard"><h3>Not in this release</h3><ul class="out">
+   <li>Receiving asset-tracked items in a list.</li>
+   <li>Editing an order, or receiving more than it holds. Extras go on a delivery without an order.</li>
+   <li>Scanning a printed order. Orders are picked from the list.</li>
+   <li>Damaged on arrival: leave those items unscanned; they stay "to come".</li></ul></div>
+ </div>
+</section>
+
+</div>
+</body>
+</html>

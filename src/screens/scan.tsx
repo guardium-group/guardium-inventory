@@ -10,9 +10,10 @@ import {Sheet} from '../components/ui/sheet'
 import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
-import {ConfirmDialog} from '../components/confirm-dialog'
-import {Count,discardDraft,readDraft,savedAt} from './count'
-import type {CountDraft} from '../lib/scan/count'
+import {Count,countBanner} from './count'
+import {Receive,receiveBanner} from './receive'
+import {SavedListBanner} from '../components/scan-list'
+import {listKey} from '../lib/scan/list-store'
 import {normaliseCode} from '../lib/scan/codes'
 import {recordLabel} from '../lib/activity'
 import {feedback,primeAudio} from '../lib/scan/feedback'
@@ -21,9 +22,10 @@ import {PrintLabels} from '../components/print-labels'
 
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
-/** `job=count` renders only Count: two camera streams at once fail on iPhones. */
+/** `job=count` and `job=receive` render only their own screen: two camera streams at once fail on iPhones. */
 export function Scan({params}:{params:URLSearchParams}){
- return params.get('job')==='count'?<Count/>:<ScanHome params={params}/>
+ const job=params.get('job')
+ return job==='count'?<Count/>:job==='receive'?<Receive/>:<ScanHome params={params}/>
 }
 
 function ScanHome({params}:{params:URLSearchParams}){
@@ -72,7 +74,8 @@ function ScanHome({params}:{params:URLSearchParams}){
  return <div onPointerDown={primeAudio}>
   <PageHeader title="Scan" description="Scan a label or a product barcode, or type the code." actions={<button type="button" onClick={back} className={buttonClass('outline')}><Icon name="left"/>Back</button>}/>
   <JobBar/>
-  <DraftBanner/>
+  <SavedListBanner storageKey={listKey.count(staff.id)} job="count" describe={countBanner}/>
+  <SavedListBanner storageKey={listKey.receive(staff.id)} job="receive" describe={receiveBanner}/>
   <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
    <div>
     {camera==='blocked'&&<>
@@ -121,22 +124,13 @@ function ScanHome({params}:{params:URLSearchParams}){
  </div>
 }
 
-/** Jobs that start from the Scan page. Only Count ships so far. */
+/** Jobs that start from the Scan page: Count for inventory staff, Receive for inventory or purchasing staff. */
 function JobBar(){
  const {staff}=useWorkspace()
- if(!can(staff,'inventory'))return null
- return <div className="mb-4 flex flex-wrap gap-2"><button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button></div>
-}
-
-/** A count saved on this phone that was never posted. Read on mount, so it is read again on return from the count. */
-function DraftBanner(){
- const {staff}=useWorkspace()
- const [draft,setDraft]=useState<CountDraft|null>(null),[confirming,setConfirming]=useState(false)
- useEffect(()=>{let live=true;void readDraft(staff.id).then(d=>{if(live)setDraft(d??null)});return()=>{live=false}},[staff.id])
- if(!draft)return null
- const n=draft.lines.length
- return <>
-  <Alert tone="info" className="mb-4" title={draft.pending?'Counting '+draft.locationLabel+' may already have posted':'Counting '+draft.locationLabel+" isn't finished"} action={<span className="flex gap-2"><button type="button" className={buttonClass('primary','sm','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}>Continue</button><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>setConfirming(true)}>Discard</button></span>}>{n+(n===1?' line':' lines')} · {draft.pending?'sent '+savedAt(draft.sentAt??draft.startedAt)+', no answer yet':'saved on this phone '+savedAt(draft.startedAt)}</Alert>
-  {confirming&&<ConfirmDialog title="Discard this count?" body={draft.pending?'This count may already have posted. Discarding removes it from this phone only.':'The '+n+(n===1?' line':' lines')+' saved on this phone for '+draft.locationLabel+' will be deleted.'} cancel="Keep it" confirm="Discard" onCancel={()=>setConfirming(false)} onConfirm={()=>{setConfirming(false);void discardDraft(staff.id).then(()=>setDraft(null))}}/>}
- </>
+ const count=can(staff,'inventory'),receive=can(staff,'inventory','purchasing')
+ if(!count&&!receive)return null
+ return <div className="mb-4 flex flex-wrap gap-2">
+  {count&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button>}
+  {receive&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'receive'})}><Icon name="truck"/>Receive</button>}
+ </div>
 }

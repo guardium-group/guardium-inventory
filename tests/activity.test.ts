@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {actionLabel,countSummary,countLine,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel,recordMovements} from '../src/lib/activity'
+import {actionLabel,countSummary,countLine,receiveSummary,receivedLine,mergeHistory,movementLine,dayAfter,describeDetails,edmontonDayStart,fieldLabel,describeAccess,describeChange,recordLabel,recordMovements} from '../src/lib/activity'
 
 describe('describeChange',()=>{
  test('a reordered plain array is no change',()=>{
@@ -239,5 +239,18 @@ describe('recordMovements',()=>{
   expect(recordMovements('asset','ABC-1',rows)).toEqual([rows[2]])
   expect(recordMovements('asset','abc-1',rows)).toEqual([rows[2]])
   expect(recordMovements('asset','zzz',rows)).toEqual([])
+ })
+})
+describe('deliveries (Release 3)',()=>{
+ test('a posted delivery reads "Received stock"',()=>{expect(actionLabel('receive.post',{})).toBe('Received stock')})
+ test('the summary gives units, bins and the reference, in the singular for 1',()=>{
+  expect(receiveSummary({units:38,bins:2,reference:'PS-5531'})).toBe('38 units · 2 bins · PS-5531')
+  expect(receiveSummary({units:1,bins:1})).toBe('1 unit · 1 bin')
+  expect(receiveSummary({bins:1})).toBe('')
+  expect(receiveSummary(null)).toBe('')
+ })
+ test('a received line names the bin or the item, then the reason and the reference',()=>{
+  expect(receivedLine(12,{reason:'PO-7F3A',reference:'PS-5531',list:'l'},'into A-03')).toBe('Received 12 into A-03 · PO-7F3A · PS-5531')
+  expect(receivedLine(12,{reason:'Delivery received',list:'l'},'Shirt · XL')).toBe('Received 12 Shirt · XL · Delivery received')
  })
 })

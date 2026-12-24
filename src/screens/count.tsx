@@ -6,34 +6,27 @@ import {navigate} from '../app/router'
 import {buttonClass,cn,Field,Input} from '../ui'
 import {Icon} from '../components/icons'
 import {Scanner,type ScanState} from '../components/scanner'
-import {Sheet} from '../components/ui/sheet'
-import {Alert,PageHeader,SearchInput} from '../components/ui/kit'
+import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmDialog} from '../components/confirm-dialog'
 import {LinkPicker,itemLabel} from '../components/link-barcode'
+import {CameraNotes,LocationSheet,LockedList,SaveWarning,type BannerText} from '../components/scan-list'
 import {normaliseCode} from '../lib/scan/codes'
 import {feedback,primeAudio} from '../lib/scan/feedback'
-import {formatDate,formatTime,resolveCode} from '../lib/inventory'
+import {formatTime,resolveCode} from '../lib/inventory'
 import {addScan,applyConflicts,canPost,changeOf,confirmZero,isOtherLocation,notScanned,recount,setCount,startCount,summarise,toBatch,totals,type Conflict,type CountDraft,type Posted,type StockRow} from '../lib/scan/count'
-import {ApiError} from '../api'
-import {local,remove} from '../offline'
+import {discardList,listKey,readList,saveList,savedAt} from '../lib/scan/list-store'
+import {clearPending,postList} from '../lib/scan/post-list'
 
-// Every save, read and removal of a draft runs one after another on this chain. Each local() call opens IndexedDB on its own,
-// so without it an older draft could be written last after fast scans (same approach as the serial append in lib/label-log.ts).
-const draftKey=(staffId:string)=>'scan-draft:'+staffId
-let chain:Promise<unknown>=Promise.resolve()
-type Outcome<T>={ok:true;value:T}|{ok:false}
-const queueResult=<T,>(job:()=>Promise<T>):Promise<Outcome<T>>=>{const next=chain.then(job).then((value):Outcome<T>=>({ok:true,value}),():Outcome<T>=>({ok:false}));chain=next;return next}
-const queue=<T,>(job:()=>Promise<T>):Promise<T|undefined>=>queueResult(job).then(r=>r.ok?r.value:undefined)
-export const readDraft=(staffId:string)=>queue(()=>local<CountDraft>(draftKey(staffId)))
-/** Like readDraft, but a storage failure is told apart from "no draft". */
-export const readDraftResult=(staffId:string)=>queueResult(()=>local<CountDraft>(draftKey(staffId)))
-/** Resolves true once the draft is written, false if the phone refused it. Never rejects; call sites that don't wait use `void`. */
-export const saveDraft=(staffId:string,draft:CountDraft)=>queueResult(()=>local(draftKey(staffId),draft)).then(r=>r.ok)
-export const discardDraft=(staffId:string)=>queue(()=>remove(draftKey(staffId)))
-
-const edmontonDay=(t:string|number)=>new Date(t).toLocaleDateString('en-CA',{timeZone:'America/Edmonton'})
-/** A time of day for today's drafts; an older draft also says which day, so a phone left overnight isn't misread. */
-export const savedAt=(iso:string)=>edmontonDay(iso)===edmontonDay(Date.now())?formatTime(iso):formatDate(iso)+', '+formatTime(iso)
+/** The Scan page banner for a count saved on this phone. */
+export function countBanner(d:CountDraft):BannerText{
+ const n=d.lines.length,lines=n+(n===1?' line':' lines')
+ return {
+  title:d.pending?'Counting '+d.locationLabel+' may already have posted':'Counting '+d.locationLabel+" isn't finished",
+  detail:lines+' · '+(d.pending?'sent '+savedAt(d.sentAt??d.startedAt)+', no answer yet':'saved on this phone '+savedAt(d.startedAt)),
+  discardTitle:'Discard this count?',
+  discardBody:d.pending?'This count may already have posted. Discarding removes it from this phone only.':'The '+lines+' saved on this phone for '+d.locationLabel+' will be deleted.',
+ }
+}
 const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
 export const locationLabelOf=(r:RecordRow)=>String(r.data.name||'Location')+(r.data.code?' · '+r.data.code:'')
 const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
@@ -66,24 +59,24 @@ const MISSING_CATALOGUE="This phone has no catalogue data yet, so scans can't be
 
 export function Count(){
  const {rows,staff,status,online,api,refresh,notify}=useWorkspace()
- const [done,setDone]=useState<Done|null>(null),[banner,setBanner]=useState(''),[posting,setPosting]=useState(false),postingRef=useRef(false),[discarding,setDiscarding]=useState(false)
+ const [done,setDone]=useState<Done|null>(null),[banner,setBanner]=useState(''),[posting,setPosting]=useState(false),postingRef=useRef(false)
  const [checking,setChecking]=useState(false),checkingRef=useRef(false)
  const [draft,setDraft]=useState<CountDraft|null|undefined>(undefined),[readFailed,setReadFailed]=useState(false),[saveFailed,setSaveFailed]=useState(false)
  const draftRef=useRef<CountDraft|null>(null)
  const [camera,setCamera]=useState<ScanState>('starting'),[typed,setTyped]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState('')
- const [choosing,setChoosing]=useState(false),[search,setSearch]=useState(''),[starting,setStarting]=useState(false),startingRef=useRef(false)
+ const [choosing,setChoosing]=useState(false),[starting,setStarting]=useState(false),startingRef=useRef(false)
  const [other,setOther]=useState<RecordRow|null>(null),[linking,setLinking]=useState<string|null>(null),[reviewing,setReviewing]=useState(false)
  const [flash,setFlash]=useState<string|null>(null),flashTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
  const [editing,setEditing]=useState<string|null>(null),editingRef=useRef<string|null>(null),[editValue,setEditValue]=useState('')
  const allowed=can(staff,'inventory')
  useEffect(()=>{
   let live=true
-  void readDraftResult(staff.id).then(r=>{if(!live)return;if(!r.ok){setReadFailed(true);setDraft(null);return}draftRef.current=r.value??null;setDraft(r.value??null)})
+  void readList<CountDraft>(listKey.count(staff.id)).then(r=>{if(!live)return;if(!r.ok){setReadFailed(true);setDraft(null);return}draftRef.current=r.value??null;setDraft(r.value??null)})
   return()=>{live=false;clearTimeout(flashTimer.current)}
  },[staff.id])
 
  // Saves to the phone; a failure shows a warning until the next save works.
- const save=(next:CountDraft)=>saveDraft(staff.id,next).then(ok=>{setSaveFailed(!ok);return ok})
+ const save=(next:CountDraft)=>saveList(listKey.count(staff.id),next).then(ok=>{setSaveFailed(!ok);return ok})
  function update(change:(d:CountDraft)=>CountDraft){
   const d=draftRef.current;if(!d)return
   const next=change(d);draftRef.current=next;setDraft(next);void save(next)
@@ -157,7 +150,6 @@ export function Count(){
  }
 
  function put(next:CountDraft){draftRef.current=next;setDraft(next);return save(next)}
- const clearPending=(d:CountDraft)=>{const {pending:_,sentAt:__,...rest}=d;return rest as CountDraft}
  async function post(){
   const d=draftRef.current
   if(!d||postingRef.current)return
@@ -166,31 +158,26 @@ export function Count(){
   try{
    // Lock the list on the phone first, and wait for that save: a reload or a lost answer must never leave an editable list that was already sent.
    // The locked view (Posting the count…) shows only once the lock is on the phone.
-   const locked:CountDraft={...d,pending:true,sentAt:new Date().toISOString()}
-   draftRef.current=locked
-   await save(locked)
-   setDraft(locked)
-   const res=await api<{posted:Posted[];unchanged:number}>('movements/batch',toBatch(d))
-   const labels:Record<string,string>={};for(const p of res.posted)labels[p.item]=labelOf(p.item)
-   const result:Done={place:d.locationLabel,posted:res.posted,unchanged:res.unchanged,labels}
-   await discardDraft(staff.id)
-   draftRef.current=null;setDraft(null);setReviewing(false);setDone(result)
-   void refresh().catch(()=>undefined) // in the background: a slow reload must not hold back the Posted screen
-  }catch(e){
-   const cur=draftRef.current??d
-   // A refusal below 500 means nothing was written, so the list unlocks. A 5xx or no answer at all may follow a commit: it stays locked.
-   if(e instanceof ApiError&&e.status<500){
+   const out=await postList({draft:d,lock:l=>{draftRef.current=l;return save(l)},onLocked:setDraft,
+    send:x=>api<{posted:Posted[];unchanged:number}>('movements/batch',toBatch(x)),discard:()=>discardList(listKey.count(staff.id))})
+   if(out.kind==='posted'){
+    const labels:Record<string,string>={};for(const p of out.result.posted)labels[p.item]=labelOf(p.item)
+    draftRef.current=null;setDraft(null);setReviewing(false);setDone({place:d.locationLabel,posted:out.result.posted,unchanged:out.result.unchanged,labels})
+    void refresh().catch(()=>undefined) // in the background: a slow reload must not hold back the Posted screen
+   }else if(out.kind==='refused'){
+    // Nothing was written, so the list unlocks. The message is on the review screen, also when the locked view was showing.
+    const e=out.error,cur=draftRef.current??d
     if(e.status===409&&e.conflicts?.length){
      await put(applyConflicts(clearPending(cur),e.conflicts))
      setBanner(conflictText(d.locationLabel,labelOf,e.conflicts))
     }else{await put(clearPending(cur));setBanner(e.message)}
-    setReviewing(true) // the message is on the review screen, also when the locked view was showing
+    setReviewing(true)
    }
   }finally{postingRef.current=false;setPosting(false)}
  }
  function recountItem(item:string){update(d=>recount(d,item));setBanner('');setReviewing(false)}
 
- const saveWarning=saveFailed&&<Alert tone="warning" live className="mb-3">Couldn't save this count on the phone. Keep the app open and post it as soon as you can.</Alert>
+ const saveWarning=<SaveWarning show={saveFailed} noun="count"/>
  if(!allowed)return <div><PageHeader title="Count a location" actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/><Alert tone="warning">Counting needs the inventory permission.</Alert></div>
  if(draft===undefined)return <div><PageHeader title="Count a location"/></div>
  if(readFailed)return <div><PageHeader title="Count a location" actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/><Alert tone="error" live>Couldn't read the count saved on this phone. Reload the app before starting a new count.</Alert></div>
@@ -203,17 +190,11 @@ export function Count(){
    <button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}>Done</button>
   </div>
  </div>
- if(draft?.pending)return <div>
-  <PageHeader title={'Counting '+draft.locationLabel} description={'sent '+savedAt(draft.sentAt??draft.startedAt)+' · locked on this phone until it posts'}/>
-  {saveWarning}
-  {posting?<p className="text-[14px] font-semibold" role="status">Posting the count…</p>:<Alert tone="warning" live>{NO_ANSWER}</Alert>}
+ if(draft?.pending)return <LockedList title={'Counting '+draft.locationLabel} sentAt={draft.sentAt??draft.startedAt} posting={posting} postingText="Posting the count…" noAnswer={NO_ANSWER} warning={saveWarning}
+  discardTitle="Discard this count?" discardBody="This count may already have posted. Discarding removes it from this phone only." onRetry={()=>void post()}
+  onDiscard={()=>{draftRef.current=null;setDraft(null);void discardList(listKey.count(staff.id)).then(()=>navigate('scan'))}}>
   <ul className="mt-4">{draft.lines.map(l=><li key={l.item} className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-1 py-2 text-[14px]"><span className="min-w-0 font-semibold">{l.label}</span><span className="shrink-0 font-mono">{l.counted}</span></li>)}</ul>
-  <div className="mt-5 flex flex-wrap gap-2">
-   <button type="button" disabled={posting} className={buttonClass('primary')} onClick={()=>void post()}>Try again</button>
-   <button type="button" disabled={posting} className={buttonClass('outline')} onClick={()=>setDiscarding(true)}>Discard</button>
-  </div>
-  {discarding&&<ConfirmDialog title="Discard this count?" body={'This count may already have posted. Discarding removes it from this phone only.'} cancel="Keep it" confirm="Discard" onCancel={()=>setDiscarding(false)} onConfirm={()=>{setDiscarding(false);draftRef.current=null;setDraft(null);void discardDraft(staff.id).then(()=>navigate('scan'))}}/>}
- </div>
+ </LockedList>
  if(reviewing&&draft){
   const unscanned=notScanned(draft),ok=canPost(draft)&&online&&!posting
   const hint=unscanned.length?'Count or confirm 0 for every item on record first.':!draft.lines.length?'Count at least one item first.':draft.lines.some(l=>l.stale)?'Recount the items whose stock changed first.':''
@@ -250,27 +231,18 @@ export function Count(){
   </div>
  }
 
- const places=rows.filter(r=>r.kind==='location'&&!r.closed_at&&(()=>{const q=search.toLowerCase().split(/\s+/).filter(Boolean),h=(String(r.data.name||'')+' '+String(r.data.code||'')).toLowerCase();return q.every(w=>h.includes(w))})()).sort((a,b)=>String(a.data.name).localeCompare(String(b.data.name)))
  const sum=draft?totals(draft):null
  return <div onPointerDown={primeAudio}>
   <PageHeader title={draft?'Counting '+draft.locationLabel:'Count a location'} description={draft?'started '+savedAt(draft.startedAt)+' · saved on this phone':'Scan the location label to start'} actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/>
   <div className="grid gap-5 lg:grid-cols-[minmax(0,520px)_1fr]">
    <div>
-    {camera==='blocked'&&<>
-     <Alert tone="warning" title="The camera is blocked for this app.">Allow camera access, then come back. You can type the code under the label meanwhile.</Alert>
-     <details open className="mt-4 text-[13.5px]"><summary className="min-h-11 cursor-pointer py-2.5 font-semibold">How to allow the camera</summary>
-      <p className="mt-1"><b>iPhone:</b> Settings → Apps → Safari → Camera → Allow.</p>
-      <p className="mt-1"><b>Android:</b> in Chrome, tap the icon left of the address → Permissions → Camera → Allow.</p>
-     </details>
-    </>}
-    {camera==='unavailable'&&<Alert tone="warning">No camera is available on this device. Type the code instead.</Alert>}
-    {camera==='failed'&&<Alert tone="warning">The scanner couldn’t load. Check your signal, then open Scan again. You can type the code meanwhile.</Alert>}
+    <CameraNotes camera={camera}/>
     <Scanner paused={!!other||!!linking||choosing||starting||checking} onState={setCamera} onRead={r=>handle(r.code)}/>
     <form onSubmit={find} className="mt-4">
      <Field label="Code"><Input value={typed} onChange={e=>setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="font-mono"/></Field>
      <div className="mt-3 flex gap-2"><button type="submit" className={buttonClass('primary','md','flex-1')}>{draft?'Add':'Find'}</button></div>
     </form>
-    {!draft&&<button type="button" className={buttonClass('outline','md','mt-3 w-full')} onClick={()=>{setSearch('');setChoosing(true)}}><Icon name="pin"/>Choose a location instead</button>}
+    {!draft&&<button type="button" className={buttonClass('outline','md','mt-3 w-full')} onClick={()=>setChoosing(true)}><Icon name="pin"/>Choose a location instead</button>}
     {starting&&<p className="mt-3 text-[13.5px] text-muted" role="status">Loading the stock for this location…</p>}
     {checking&&<p className="mt-3 text-[13.5px] text-muted" role="status">Checking this code…</p>}
    </div>
@@ -301,15 +273,7 @@ export function Count(){
     </>}
    </div>
   </div>
-  {choosing&&<Sheet open onOpenChange={o=>{if(!o)setChoosing(false)}} title="Choose a location">
-   <div className="px-5 py-3">
-    <SearchInput label="Search locations" placeholder="Search locations" value={search} onChange={setSearch}/>
-    <ul className="mt-2">
-     {places.map(p=><li key={p.id} className="border-b border-line last:border-0"><button type="button" onClick={()=>void begin(p)} className="flex min-h-14 w-full flex-col justify-center py-2 text-left"><b className="text-[14px]">{String(p.data.name)}</b>{p.data.code?<span className="font-mono text-[12.5px] text-muted">{String(p.data.code)}</span>:null}</button></li>)}
-     {!places.length&&<li className="py-4 text-[13.5px] text-muted">No location matches.</li>}
-    </ul>
-   </div>
-  </Sheet>}
+  {choosing&&<LocationSheet title="Choose a location" rows={rows} onPick={p=>void begin(p)} onClose={()=>setChoosing(false)}/>}
   {other&&draft&&<ConfirmDialog title={"That's the label for "+locationLabelOf(other)} body={'Finish '+draft.locationLabel+' first. Review it and post, then you can count '+locationLabelOf(other)+' straight away.'} cancel="Keep counting" confirm={'Review '+draft.locationLabel} onCancel={()=>setOther(null)} onConfirm={()=>{setOther(null);setReviewing(true)}}/>}
   {linking&&draft&&<LinkPicker code={linking} rows={rows} onClose={()=>setLinking(null)} onLinked={item=>{setLinking(null);if(item.data.serialized===true)problem(String(item.data.name)+" is tracked as individual assets, so it isn't counted here.");else scanItem(item)}}/>}
  </div>
