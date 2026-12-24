@@ -427,7 +427,7 @@ Each of these comes with a test.
 
 Each release gets its own short design and sign-off. All of them reuse the scanner, the labels and the batch endpoint.
 
-- **Receive:**
+- **Receive** (designed: `docs/superpowers/specs/2026-12-23-receive-design.md`):
   - bin context and an optional purchase order, with lines showing ordered, received and this delivery;
   - off-order items and over-receipt are refused;
   - purchasing-only staff must pick an order;

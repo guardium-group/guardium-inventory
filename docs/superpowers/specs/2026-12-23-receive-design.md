@@ -35,7 +35,7 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 - **Refused with a problem sound, nothing added:**
   - an item before any bin: "Scan a bin label first, so the app knows where <item> goes.";
   - an item not on the order: "<item> isn't on PO-7F3A.";
-  - more than is still to come, scanned or typed: "That's all <n> <item> still to come on PO-7F3A." For typing, the editor keeps its old figure;
+  - more than is still to come, scanned or typed: "That's all <n> <item> still to come on PO-7F3A." When nothing of the item is left to come: "Nothing more of <item> is still to come on PO-7F3A." For typing, the editor keeps its old figure;
   - an asset-tracked item: "<name> is tracked as individual assets. Receive it with Record a movement, one at a time.";
   - an asset tag: the same message, naming the asset's item.
 - **Unknown codes** work as in Count:
@@ -153,6 +153,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 
 - **The Purchase order field** in Record a movement shows for inventory staff too. It's still required for purchasing-only staff.
 - **The order PDF** prints `Purchase order PO-XXXX`, the number the app shows.
+- **The Purchasing page badge** reads "Partly received" for a partly received order. Today the shared status badge reads "Partly issued", which is right for requests and wrong for orders.
 - **`ApiError`** gains `received?: Record<string,number>`, from the 409 body.
 - **Service worker cache:** `guardium-shell-v6`. The walkthrough test's cache name changes to match.
 
@@ -212,6 +213,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 ## 9. Known limits
 
 - **Order numbers can repeat.** `PO-XXXX` is the last 4 characters of the order id, so two orders will share a number after a few hundred orders. The app tells them apart, because each movement stores the order id. Paper can't, now that PDFs print the short number. Search shows both matches.
+- **An item listed twice on one order.** Received figures are kept per item, so on the Purchasing page each of its lines shows the item's total received, for example "4/2" and "4/3". The order still completes only when the item's total has arrived.
 - **Archived bins.** An archived bin's old label still sets the bin, as in Count, so stock can be received into a closed bin. Take old labels down.
 
 ## 10. Not in this release
