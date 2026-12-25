@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest'
-import {addScan,applyOrderConflict,binLabel,binShort,canPost,delivered,dropOrder,fits,groups,leftAfter,overItems,receiveOrder,setBin,setQuantity,startReceive,summary,toBatch,type Bin,type ReceiveDraft} from '../src/lib/scan/receive'
+import {addScan,applyOrderConflict,binLabel,binShort,canPost,delivered,dropOrder,fits,groups,leftAfter,overItems,postedText,receiveOrder,setBin,setQuantity,startReceive,summary,toBatch,type Bin,type ReceiveDraft} from '../src/lib/scan/receive'
 
 let n=0
 const newId=()=>'line-'+(++n)
@@ -121,5 +121,19 @@ describe('review and posting',()=>{
  test('after posting, the order lines still to come are read from the server figures',()=>{
   expect(leftAfter(order,{S:12,c:3})).toBe(1)
   expect(leftAfter(order,{s:12,C:20})).toBe(0)
+ })
+})
+
+describe('the posted message',()=>{
+ const posted=[{id:'1',item:'s',location:'b2',quantity:3},{id:'2',item:'s',location:'b2',quantity:1},{id:'3',item:'c',location:'b4',quantity:1}]
+ test('totals come from what the server posted, in the singular for 1',()=>{
+  expect(postedText(undefined,posted)).toBe('Received 5 units into 2 bins.')
+  expect(postedText(undefined,[{id:'1',item:'c',location:'b4',quantity:1}])).toBe('Received 1 unit into 1 bin.')
+ })
+ test('the order status comes from the answer, also after the order was cancelled',()=>{
+  expect(postedText(order,posted,{id:'order-1',status:'partial',received:{s:12,c:1}})).toBe('Received 5 units into 2 bins. PO-0001 is now partly received: 1 line still to come.')
+  expect(postedText(order,posted,{id:'order-1',status:'received',received:{s:12,c:20}})).toBe('Received 5 units into 2 bins. PO-0001 is now fully received.')
+  expect(postedText(order,posted,{id:'order-1',status:'cancelled',received:{s:5}})).toBe('Received 5 units into 2 bins. PO-0001 has since been cancelled.')
+  expect(postedText(order,posted)).toBe('Received 5 units into 2 bins.')
  })
 })

@@ -472,6 +472,27 @@ try{
    await context.close()
   }finally{await browser.close()}
  }
+ // A code still being checked holds Review back.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan?job=count')
+   await startBin2(page)
+   await code(page,'UNI-TIE-OS');await countButton(page,1).waitFor()
+   let release;const held=new Promise(r=>release=r)
+   await page.route(/\/api\/(staff\/)?records$/,async route=>{await held;await route.continue()})
+   await code(page,'ZZ-HELD-CODE')
+   await page.getByText('Checking this code…').waitFor()
+   assert.equal(await page.getByRole('button',{name:'Review',exact:true}).isEnabled({timeout:100}),false,'Review waits for the check')
+   release()
+   await page.getByRole('dialog',{name:'Link to an item'}).waitFor()
+   await page.keyboard.press('Escape')
+   await page.unroute(/\/api\/(staff\/)?records$/)
+   assert.equal(await page.getByRole('button',{name:'Review',exact:true}).isEnabled({timeout:2000}),true,'Review is back once the check is done')
+   console.log('✓ a code still being checked holds Review back')
+   await context.close()
+  }finally{await browser.close()}
+ }
  // Camera: the QR of B-02 starts a count of Bin 2.
  {
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'qr',value:'B-02'}]))

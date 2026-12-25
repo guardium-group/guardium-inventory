@@ -14,8 +14,8 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 | Asset-tracked items | Refused in the list. They're received with **Record a movement**, one asset at a time, as today. |
 | Bins | **Switch as you go.** Scanning a bin label sets where the next items go. One list covers the whole delivery. The same item in two bins is two lines. |
 | Reference | One optional **packing slip or delivery note** field, up to 40 characters, stored on each movement and on the activity entry. Activity search matches it. |
-| Supplier details | Inventory staff see suppliers, including email and phone, read-only. Receive shows them on the order tab. |
-| Build | Approach A: a Receive screen on a **shared posting core** taken out of Count. Count's behaviour doesn't change. |
+| Supplier details | Inventory staff see suppliers, including email and phone, read-only. Receive shows them on the order tab. A supplier's free-text notes stay with purchasing staff (follow-up, 24 Dec). |
+| Build | Approach A: a Receive screen on a **shared posting core** taken out of Count. Count's behaviour doesn't change in Release 3 (the 24 Dec follow-up closes one gap in it; see §5). |
 
 ## 3. Flow (frames 3.1–3.12)
 
@@ -58,12 +58,12 @@ Staff receive a delivery on their phone: pick its purchase order (or none), scan
 
 **The order changed meanwhile (3.8).** These are 409 answers; nothing is posted and the list unlocks.
 - **`over_receipt`:** the phone replaces each order line's `before` with the server's received figures and marks every line of an item that no longer fits. The banner reads "Someone received part of <PO> while you were working. Nothing was posted. <item>: <received> of <ordered> now received, so only <room> more fit. Change the marked lines, then post again." With several items: "<n> items no longer fit. Change the marked lines, then post again." A marked line shows "Only <room> more fit". Changing the quantity clears the mark once the item fits.
-- **`order_closed`:** "<PO> was closed while you were working. Nothing was posted."
-  - Inventory staff get **Receive without the order**. It drops the order and keeps the lines and bins; the reason becomes "Delivery received".
+- **`order_closed`:** "<PO> was closed while you were working. Nothing was posted. If this delivery was already received, discard this list."
+  - Inventory staff get **Discard** first, then **Receive without the order**. The usual reason an order closes mid-delivery is that someone else received it, so discarding is the safe default. Receive without the order drops the order and keeps the lines and bins; the reason becomes "Delivery received". (Follow-up, 24 Dec: Discard was added for inventory staff.)
   - Purchasing-only staff get Discard only.
 
 **Posted (3.9).**
-- Heading "Delivery received". "Received <u> units into <b> bins." With an order it adds "<PO> is now partly received: <m> lines still to come." or "<PO> is now fully received." The status comes from the server's answer.
+- Heading "Delivery received". "Received <u> units into <b> bins." With an order it adds "<PO> is now partly received: <m> lines still to come." or "<PO> is now fully received.", or, on a retry answered after the order was cancelled, "<PO> has since been cancelled." The totals and the status come from the server's answer.
 - One line per posted line: "<item> → <bin code or name>  +<qty>".
 - "Reason <PO or Delivery received>[ · <reference>]. Recorded in Movements." Staff who can't open Movements (purchasing only) see "Recorded on <PO>." instead.
 - **Receive another delivery** and **Done**. The data refreshes in the background.
@@ -146,7 +146,8 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
   - `LockedList`: title, sent time, posting state, the no-answer message, read-only lines passed in, Try again, and Discard with its confirmation.
   - `SaveWarning`.
   - `SavedLists`: one banner per saved list, for the Scan page.
-- **Count uses all three.** Its 27 browser steps pass with no test edits.
+- **Count uses all three.** Its 27 browser steps passed with no test edits in Release 3; the follow-up adds one.
+- **A list being posted never changes** (follow-up, 24 Dec, both screens). Every change to the list ignores a locked draft. A code check that finishes after Post is tapped is dropped. Review stays off while a code is being checked. Count had this gap from Release 2; the follow-up closes it there too.
 - **Sign-out** reads both keys and names each saved list.
 
 ## 6. Small changes elsewhere
@@ -155,7 +156,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 - **The order PDF** prints `Purchase order PO-XXXX`, the number the app shows.
 - **The Purchasing page badge** reads "Partly received" for a partly received order. Today the shared status badge reads "Partly issued", which is right for requests and wrong for orders.
 - **`ApiError`** gains `received?: Record<string,number>`, from the 409 body.
-- **Service worker cache:** `guardium-shell-v6`. The walkthrough test's cache name changes to match.
+- **Service worker cache:** `guardium-shell-v6`, then `guardium-shell-v7` in the 24 Dec follow-up, so phones that went offline keep the fixed Count code. The walkthrough test's cache name changes to match.
 
 ## 7. Test points
 
@@ -207,7 +208,7 @@ The route now takes `kind:'count'` (unchanged) or `kind:'receive'`. Permission: 
 ## 8. Rollout
 
 1. PR, merge, deploy. No migration.
-2. Each counting or receiving phone, with signal: open the app, close it fully, reopen it, and open Scan once. The v6 cache stores the scanner again.
+2. Each counting or receiving phone, with signal: open the app, close it fully, reopen it, and open Scan once. The v7 cache (v6 if Release 3 ships without its follow-up) stores the scanner again.
 3. Receive the first real delivery against its order, then check the Purchasing page.
 
 ## 9. Known limits

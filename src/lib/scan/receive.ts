@@ -104,3 +104,17 @@ export function leftAfter(order:ReceiveOrder,received:Record<string,number>):num
  const now=orderFigures({lines:[],received}).received
  return order.lines.filter(l=>(now[l.item]??0)<l.ordered).length
 }
+
+const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
+export type PostedLine={id:string;item:string;location:string;quantity:number}
+export type PostedOrder={id:string;status:string;received:Record<string,number>}
+/** "Received 38 units into 2 bins. PO-7F3A is now partly received: 2 lines still to come." Totals and the order's status come from the server's answer. */
+export function postedText(order:ReceiveOrder|undefined,posted:PostedLine[],answer?:PostedOrder):string{
+ const units=posted.reduce((n,p)=>n+p.quantity,0),bins=new Set(posted.map(p=>p.location.toLowerCase())).size
+ const head='Received '+plural(units,'unit','units')+' into '+plural(bins,'bin','bins')+'.'
+ if(!order||!answer)return head
+ if(answer.status==='received')return head+' '+order.number+' is now fully received.'
+ if(answer.status==='partial')return head+' '+order.number+' is now partly received: '+plural(leftAfter(order,answer.received),'line','lines')+' still to come.'
+ if(answer.status==='cancelled')return head+' '+order.number+' has since been cancelled.'
+ return head
+}
