@@ -2,6 +2,7 @@ import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,t
 import type {RecordRow,Send,Staff,Stock} from '../api'
 import type {Holding,Movement} from '../lib/inventory'
 import {canSeeMovements,canSeeStock} from './nav'
+import {printLogFor} from '../lib/print-queue'
 
 export type LoadStatus='loading'|'ready'|'error'|'offline'
 type Toast={tone:'success'|'error';text:string;id:number}
@@ -15,7 +16,8 @@ export type WorkspaceData={
  /** Sources that failed on the last refresh, e.g. ['stock']; other data still renders. */
  failed:string[]
  busy:boolean;toast:Toast|null;dismissToast:()=>void
- refresh:()=>Promise<void>
+ /** Resolves to what it just loaded; a field is left out when its source failed (or this phone is offline, which returns {}). */
+ refresh:()=>Promise<{rows?:RecordRow[];stock?:Stock[]}>
  /** Runs a write, refreshes once, and reports the outcome. Resolves true on success. */
  save:(task:()=>Promise<unknown>,success?:string)=>Promise<boolean>
  notify:(tone:Toast['tone'],text:string)=>void
@@ -31,7 +33,7 @@ export function WorkspaceProvider({staff,api,email,children}:{staff:Staff;api:Se
  const loaded=useRef(false)
  const notify=useCallback((tone:Toast['tone'],text:string)=>setToast({tone,text,id:Date.now()}),[])
  const refresh=useCallback(async()=>{
-  if(!navigator.onLine){setStatus('offline');return}
+  if(!navigator.onLine){setStatus('offline');return {}}
   // Each source is gated exactly as the server gates it, and loaded independently.
   const [r,s,m,h]=await Promise.allSettled([api<RecordRow[]>('records'),stockAccess?api<Stock[]>('stock'):Promise.resolve([]),movementAccess?api<Movement[]>('movements'):Promise.resolve([]),movementAccess?api<Holding[]>('holdings'):Promise.resolve(null)])
   const miss:string[]=[]
@@ -43,6 +45,7 @@ export function WorkspaceProvider({staff,api,email,children}:{staff:Staff;api:Se
   // Records drive every screen: only they count as "loaded". Stock or movement failures show a partial-data alert instead.
   if(r.status==='fulfilled'){loaded.current=true;setLastLoaded(Date.now())}
   setStatus(loaded.current?'ready':'error')
+  return {...(r.status==='fulfilled'&&{rows:r.value}),...(s.status==='fulfilled'&&{stock:s.value})}
  },[api,stockAccess,movementAccess])
  useEffect(()=>{
   void refresh()
@@ -50,6 +53,12 @@ export function WorkspaceProvider({staff,api,email,children}:{staff:Staff;api:Se
   addEventListener('online',up);addEventListener('offline',down)
   return()=>{removeEventListener('online',up);removeEventListener('offline',down)}
  },[refresh])
+ // Label prints made offline are sent on load and whenever the connection returns.
+ useEffect(()=>{
+  const flush=()=>{void printLogFor(staff.id,api).flush().catch(()=>{})}
+  flush();addEventListener('online',flush)
+  return()=>removeEventListener('online',flush)
+ },[staff.id,api])
  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),6000);return()=>clearTimeout(t)},[toast])
  const save=useCallback(async(task:()=>Promise<unknown>,success='Saved.')=>{
   setBusy(true)

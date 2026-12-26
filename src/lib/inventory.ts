@@ -1,7 +1,17 @@
 import type {RecordRow,Stock} from '../api'
+import {normaliseCode} from './scan/codes'
+
+/** Where an asset is: with an employee (named when their row is loaded), or at a location. */
+export const assetWhere=(asset:RecordRow,rows:RecordRow[])=>{
+ if(asset.data.employee){const holder=rows.find(r=>r.id===asset.data.employee);return holder?'Held by '+holder.data.name:'Held by an employee'}
+ return 'At '+(rows.find(r=>r.id===asset.data.location)?.data.name||'an unknown location')
+}
+
+/** Text printed beside the QR code: name or asset tag, SKU and size. */
+export const labelText=(r:RecordRow)=>[r.data.name||r.data.tag,r.data.sku,r.data.size].filter(Boolean).join(' · ')
 
 /** A row from GET /api/staff/movements (newest first, at most 500). */
-export type Movement={id:string;item:string;location:string;destination:string|null;employee:string|null;actor:string;kind:string;quantity:number;details:Record<string,any>;created_at:string}
+export type Movement={id:string;item:string;location:string;destination:string|null;employee:string|null;actor:string;actor_name?:string|null;kind:string;quantity:number;details:Record<string,any>;created_at:string}
 /** A row from GET /api/staff/holdings: what an employee holds over the full history. */
 export type Holding={employee:string;item:string;quantity:number;since:string|null}
 export type StockStatus='out'|'low'|'ok'
@@ -94,14 +104,21 @@ export function employeeLedger(employeeId:string,movements:Movement[],requests:R
  }
 }
 
-/** Resolves a scanned or typed label code: a record id (printed QR labels), a SKU or an asset tag. */
-export function lookupCode(code:string,rows:RecordRow[]):{kind:'item'|'location'|'asset';row:RecordRow}|null{
- const c=code.trim().toLowerCase()
- if(!c)return null
- const row=rows.find(r=>['item','location','asset'].includes(r.kind)&&(r.id.toLowerCase()===c||String(r.data.sku||'').toLowerCase()===c||String(r.data.tag||'').toLowerCase()===c))
-  // Location labels print the location name under the QR code, so the typed name is a valid manual entry.
-  ||rows.find(r=>r.kind==='location'&&String(r.data.name||'').trim().toLowerCase()===c)
- return row?{kind:row.kind as 'item'|'location'|'asset',row}:null
+export type Resolved={kind:'item'|'location'|'asset';row:RecordRow;via:'sku'|'code'|'tag'|'barcode'|'id'|'name'}|{kind:'unknown';code:string}
+/** Resolves a normalised scanned or typed code, in order: SKU, location code, asset tag, item barcode, record id (old QR labels), location name. */
+export function resolveCode(code:string,rows:RecordRow[]):Resolved{
+ const n=(v:unknown)=>normaliseCode(String(v??''))
+ const id=code.trim().toLowerCase(),name=(r:RecordRow)=>String(r.data.name||'').trim().toLowerCase()
+ const steps:['sku'|'code'|'tag'|'barcode'|'id'|'name',(r:RecordRow)=>boolean][]=[
+  ['sku',r=>r.kind==='item'&&n(r.data.sku)===code],
+  ['code',r=>r.kind==='location'&&n(r.data.code)===code],
+  ['tag',r=>r.kind==='asset'&&n(r.data.tag)===code],
+  ['barcode',r=>r.kind==='item'&&Array.isArray(r.data.barcodes)&&r.data.barcodes.some((b:unknown)=>n(b)===code)],
+  ['id',r=>['item','location','asset'].includes(r.kind)&&r.id.toLowerCase()===id],
+  ['name',r=>r.kind==='location'&&name(r)===id],
+ ]
+ if(code)for(const [via,test] of steps){const row=rows.find(test);if(row)return {kind:row.kind as 'item'|'location'|'asset',row,via}}
+ return {kind:'unknown',code}
 }
 
 const zone='America/Edmonton'

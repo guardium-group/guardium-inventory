@@ -1,6 +1,7 @@
 import {describe,expect,test} from 'vitest'
 import type {RecordRow,Stock} from '../src/api'
-import {availableNow,employeeLedger,employeeMatches,itemBalances,lookupCode,requestProgress,stockStatus,type Movement} from '../src/lib/inventory'
+import {normaliseCode} from '../src/lib/scan/codes'
+import {assetWhere,availableNow,employeeLedger,employeeMatches,itemBalances,requestProgress,resolveCode,stockStatus,type Movement} from '../src/lib/inventory'
 
 const at='2026-11-20T12:00:00Z'
 const rec=(id:string,kind:string,data:Record<string,any>,extra:Partial<RecordRow>={}):RecordRow=>({id,kind,data,created_at:at,updated_at:at,closed_at:null,...extra})
@@ -98,16 +99,53 @@ describe('employee ledger',()=>{
  })
 })
 
-describe('label lookup',()=>{
- test('resolves printed label ids, SKUs and asset tags across items, locations and assets',()=>{
-  const asset=rec('asset-1','asset',{tag:'RAD-007',item:'item-radio',status:'assigned'})
-  const all=[...rows,asset]
-  expect(lookupCode('loc-shelf',all)?.row.id).toBe('loc-shelf')
-  expect(lookupCode(' uni-lss-m ',all)?.row.id).toBe('item-shirt')
-  expect(lookupCode('rad-007',all)?.kind).toBe('asset')
-  expect(lookupCode('nothing',all)).toBeNull()
-  // A location label prints its name, so typing the printed name resolves it too.
-  expect(lookupCode('shelf b',all)?.row.id).toBe('loc-shelf')
-  expect(lookupCode('',all)).toBeNull()
+describe('resolveCode',()=>{
+ const asset=rec('asset-1','asset',{tag:'RAD-007',item:'item-radio',status:'assigned'})
+ const all=[...rows,asset]
+ const via=(c:string,rs=all)=>{const r=resolveCode(c,rs);return r.kind==='unknown'?r:{kind:r.kind,id:r.row.id,via:r.via}}
+ test('finds a SKU typed in lower case',()=>{
+  expect(via(normaliseCode(' uni-lss-m ')!)).toEqual({kind:'item',id:'item-shirt',via:'sku'})
+ })
+ test('finds a location by code',()=>{
+  expect(via('A-03',[rec('l1','location',{name:'Aisle',code:'a-03'})])).toEqual({kind:'location',id:'l1',via:'code'})
+ })
+ test('finds an asset by tag',()=>{
+  expect(via('RAD-007')).toEqual({kind:'asset',id:'asset-1',via:'tag'})
+ })
+ test('finds an item by a stored UPC-A barcode using its GTIN-13 form',()=>{
+  const it=rec('i1','item',{name:'Tape',barcodes:['036000291452']})
+  expect(via(normaliseCode('036000291452')!,[it])).toEqual({kind:'item',id:'i1',via:'barcode'})
+  expect(via('0036000291452',[it])).toEqual({kind:'item',id:'i1',via:'barcode'})
+ })
+ test('finds an old label id as given and after normaliseCode uppercases it',()=>{
+  const id='3f2b8c1e-0a4d-4e6b-9c7a-1d2e3f4a5b6c',l=rec(id,'location',{name:'Dock'})
+  expect(via(id,[l])).toEqual({kind:'location',id,via:'id'})
+  expect(via(normaliseCode(id)!,[l])).toEqual({kind:'location',id,via:'id'})
+ })
+ test('finds a location by its name, ignoring case',()=>{
+  expect(via('MAIN ROOM',[rec('l1','location',{name:' Main room '})])).toEqual({kind:'location',id:'l1',via:'name'})
+  expect(via('SHELF B')).toEqual({kind:'location',id:'loc-shelf',via:'name'})
+ })
+ test('exact codes beat names, and SKUs beat barcodes',()=>{
+  const named=rec('l-name','location',{name:'A-03'}),coded=rec('l-code','location',{name:'Aisle',code:'A-03'})
+  expect(via('A-03',[named,coded])).toEqual({kind:'location',id:'l-code',via:'code'})
+  const bar=rec('i-bar','item',{name:'B',barcodes:['ABC']}),sku=rec('i-sku','item',{name:'S',sku:'abc'})
+  expect(via('ABC',[bar,sku])).toEqual({kind:'item',id:'i-sku',via:'sku'})
+ })
+ test('returns unknown with the code when nothing matches',()=>{
+  expect(resolveCode('NOPE',all)).toEqual({kind:'unknown',code:'NOPE'})
+  expect(resolveCode('',all)).toEqual({kind:'unknown',code:''})
+ })
+})
+
+describe('assetWhere',()=>{
+ const place=rec('loc-main','location',{name:'Main room'}),jo=rec('emp-1','employee',{name:'J. Ortiz'})
+ test('at a location, or an unknown one',()=>{
+  expect(assetWhere(rec('a1','asset',{location:'loc-main'}),[place])).toBe('At Main room')
+  expect(assetWhere(rec('a1','asset',{location:'gone'}),[place])).toBe('At an unknown location')
+ })
+ test('held by an employee, named when loaded and not when the viewer cannot see people',()=>{
+  expect(assetWhere(rec('a1','asset',{employee:'emp-1'}),[place,jo])).toBe('Held by J. Ortiz')
+  expect(assetWhere(rec('a1','asset',{employee:'emp-1'}),[place])).toBe('Held by an employee')
  })
 })

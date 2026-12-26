@@ -22,7 +22,7 @@ const singles = [
 ]
 
 export const ids = {
-  manager: uid(0xa01), issuer: uid(0xa02), approver: uid(0xa03), supervisor: uid(0xa04),
+  manager: uid(0xa01), issuer: uid(0xa02), approver: uid(0xa03), supervisor: uid(0xa04), buyer: uid(0xa05),
   mainRoom: uid(0x101), shelfB: uid(0x102), shelfC: uid(0x103), bin2: uid(0x104), bin4: uid(0x105),
   northGate: uid(0x201), riverside: uid(0x202),
   terms: uid(0x301), supplier: uid(0x302), order: uid(0x303),
@@ -59,10 +59,11 @@ empList.forEach((e, i) => { ids.emp[e[0]] = uid(0x600 + i) })
 ids.request.jordan = ids.jordanRequest
 
 export const roles = {
-  manager: { id: ids.manager, superadmin: true, permissions: ['inventory', 'people', 'approve', 'issue', 'sites', 'check', 'purchasing', 'import', 'export', 'gps', 'retention', 'admin'], sites: [] },
-  issuer: { id: ids.issuer, superadmin: false, permissions: ['inventory', 'issue'], sites: [] },
-  approver: { id: ids.approver, superadmin: false, permissions: ['approve'], sites: [] },
-  supervisor: { id: ids.supervisor, superadmin: false, permissions: ['check'], sites: [ids.northGate] },
+  manager: { id: ids.manager, name: 'K. Osei', superadmin: true, permissions: ['inventory', 'people', 'approve', 'issue', 'sites', 'check', 'purchasing', 'import', 'export', 'gps', 'retention', 'admin'], sites: [] },
+  issuer: { id: ids.issuer, name: 'P. Shah', superadmin: false, permissions: ['inventory', 'issue'], sites: [] },
+  approver: { id: ids.approver, name: 'M. Chen', superadmin: false, permissions: ['approve'], sites: [] },
+  buyer: { id: ids.buyer, name: 'R. Singh', superadmin: false, permissions: ['purchasing'], sites: [] },
+  supervisor: { id: ids.supervisor, name: 'D. Reyes', superadmin: false, permissions: ['check'], sites: [ids.northGate] },
 }
 export const staffFor = (role) => {
   const r = roles[role]
@@ -79,11 +80,11 @@ export function buildDataset() {
   const st = (item, location, available, inspection = 0) => stock.push({ item, location, available, inspection })
 
   // Reference data
-  rec(ids.mainRoom, 'location', { name: 'Main room', type: 'room' }, 90)
-  rec(ids.shelfB, 'location', { name: 'Shelf B', type: 'shelf' }, 90)
+  rec(ids.mainRoom, 'location', { name: 'Main room', type: 'room', code: 'RM-1' }, 90)
+  rec(ids.shelfB, 'location', { name: 'Shelf B', type: 'shelf', code: 'SH-B' }, 90)
   rec(ids.shelfC, 'location', { name: 'Shelf C', type: 'shelf' }, 90)
-  rec(ids.bin2, 'location', { name: 'Bin 2', type: 'bin' }, 90)
-  rec(ids.bin4, 'location', { name: 'Bin 4', type: 'bin' }, 90)
+  rec(ids.bin2, 'location', { name: 'Bin 2', type: 'bin', code: 'B-02' }, 90)
+  rec(ids.bin4, 'location', { name: 'Bin 4', type: 'bin', code: 'B-04' }, 90)
   rec(ids.northGate, 'site', { name: 'North Gate', checklist: ['Radio', 'Duty belt', 'First-aid kit', 'Flashlight', 'Visitor log'] }, 80)
   rec(ids.riverside, 'site', { name: 'Riverside Plaza', checklist: ['Radio', 'Key cabinet', 'Fire panel log', 'Flashlight'] }, 80)
   rec(ids.manufacturerStormtech, 'manufacturer', { name: 'Stormtech' }, 90)
@@ -101,12 +102,12 @@ export function buildDataset() {
     'UNI-SWT-4XL': [[ids.mainRoom, 1], [ids.bin2, 0, 1]],
     'UNI-JKT-XL': [[ids.mainRoom, 1], [ids.shelfB, 1, 1]],
     'UNI-JKT-5XL': [[ids.mainRoom, 3]],
-    'UNI-LSS-L': [[ids.mainRoom, 12], [ids.shelfC, 6]],
+    'UNI-LSS-L': [[ids.mainRoom, 6], [ids.shelfC, 12]],
   }
   for (const f of families) {
     SIZES.forEach((s, si) => {
       const code = `UNI-${f.code}-${s}`
-      item(sku[code], { name: f.name, sku: code, size: s, manufacturer: f.manufacturer, category: 'uniform', threshold: f.threshold })
+      item(sku[code], { name: f.name, sku: code, size: s, manufacturer: f.manufacturer, category: 'uniform', threshold: f.threshold, ...(code === 'UNI-LSS-M' && { barcodes: ['4006381333931'] }) })
       for (const [loc, a, i] of override[code] || [[ids.mainRoom, f.stock[si]]]) st(sku[code], loc, a, i || 0)
     })
   }

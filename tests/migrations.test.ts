@@ -16,6 +16,8 @@ test('new migrations apply cleanly on top of the existing schema and keep the re
   await db.exec(`insert into inventory.records(kind,data,created_at) values('request','{"name":"Old pending","status":"pending","lines":[],"issued":{}}','2025-01-10T12:00:00Z')`)
   expect((await db.query(`select count(*)::int n from inventory.expiry where kind='request' and expires is not null`)).rows).toEqual([{n:0}])
   for(const file of files.slice(6))await db.exec(await readFile(new URL(file,dir),'utf8'))
+  const columns=(await db.query<{table_name:string;column_name:string}>(`select table_name,column_name from information_schema.columns where table_schema='inventory' and ((table_name='audit' and column_name='details') or (table_name='staff' and column_name='name')) order by table_name`)).rows
+  expect(columns).toEqual([{table_name:'audit',column_name:'details'},{table_name:'staff',column_name:'name'}])
   expect((await db.query<{expires:Date}>(`select expires from inventory.expiry where kind='request'`)).rows.map(r=>new Date(r.expires).toISOString())).toEqual(['2026-01-10T12:00:00.000Z'])
   const [view]=(await db.query<{reloptions:string[]}>(`select reloptions from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='inventory' and c.relname='expiry'`)).rows
   expect(view.reloptions).toContain('security_invoker=true')

@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep, dirname } from 'node:path'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { z } from 'zod'
 import { buildDataset, roles, staffFor, ids, NOW } from '../tests/fixtures/synthetic.mjs'
 
 const movementKinds = ['receive', 'issue', 'return', 'clear', 'discard', 'consume', 'increase', 'decrease', 'transfer', 'lost', 'damaged']
@@ -18,10 +19,59 @@ const stockDelta = (kind, q) => {
     default: return [0, 0]
   }
 }
+const activityTypes = { records: ['%.save', 'item.barcode_add'], stock: ['stock.%', 'count.post', 'receive.post'], requests: ['request.%'], orders: ['order.%'], access: ['staff.%'], exports: ['export.%', 'import.%'], retention: ['retention.%'], labels: ['labels.%'], notifications: ['notifications.%'], checks: ['site.check'] }
+const actionMatches = (action, pats) => pats.some((x) => (x.startsWith('%') ? action.endsWith(x.slice(1)) : x.endsWith('%') ? action.startsWith(x.slice(0, -1)) : action === x))
+const shortId = (prefix, id) => prefix + '-' + id.replace(/-/g, '').slice(-4).toUpperCase()
+// Mirrors src/lib/orders.ts: per item, ids lower-cased; an item listed on two lines is one figure.
+const orderFigures = (data) => {
+  const ordered = {}, received = {}
+  for (const l of data.lines ?? []) { const k = l.item.toLowerCase(); ordered[k] = (ordered[k] ?? 0) + (Number(l.quantity) || 0) }
+  for (const [k, n] of Object.entries(data.received ?? {})) { const id = k.toLowerCase(); received[id] = (received[id] ?? 0) + (Number(n) || 0) }
+  return { ordered, received }
+}
+const orderComplete = (ordered, received) => Object.entries(ordered).every(([item, q]) => (received[item] ?? 0) >= q)
+// Mirrors describeChange in src/lib/activity.ts (a small JS copy: keep the two in step). Values only for item, location, manufacturer, reason and asset
+// (all fields) and order (lines and status); field names for everything else. gps is never listed; plain arrays give {added, removed}.
+const canon = (x) => JSON.stringify(x, (_, y) => (y && typeof y === 'object' && !Array.isArray(y) ? Object.fromEntries(Object.keys(y).sort().map((k) => [k, y[k]])) : y))
+const plain = (x) => Array.isArray(x) && x.every((y) => y === null || ['string', 'number', 'boolean'].includes(typeof y))
+const arrayDiff = (b, a) => ({ added: a.filter((x) => !b.includes(x)), removed: b.filter((x) => !a.includes(x)) })
+const describeChange = (kind, before, after) => {
+  const old = before ?? {}, fields = [...Object.keys(after), ...Object.keys(old).filter((k) => !(k in after))]
+  const shows = (f) => ['item', 'location', 'manufacturer', 'reason', 'asset'].includes(kind) || (kind === 'order' && (f === 'lines' || f === 'status'))
+  return fields.filter((f) => f !== 'gps' && canon(old[f]) !== canon(after[f])).map((field) => {
+    if (!shows(field)) return { field }
+    const b = old[field], a = after[field]
+    if ((plain(b) || b === undefined) && (plain(a) || a === undefined) && (b !== undefined || a !== undefined) && (Array.isArray(b) || Array.isArray(a))) return { field, ...arrayDiff(b ?? [], a ?? []) }
+    return { field, ...(b !== undefined && { before: b }), ...(a !== undefined && { after: a }) }
+  }).filter((c) => !(c.added && !c.added.length && c.removed && !c.removed.length))
+}
 const permissions = { item: 'inventory', manufacturer: 'inventory', location: 'inventory', reason: 'inventory', asset: 'inventory', employee: 'people', site: 'sites', supplier: 'purchasing', order: 'purchasing', terms: 'admin', request: 'approve', check: 'check' }
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json' }
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' }
 
-class Fault extends Error { constructor(message, status = 400) { super(message); this.status = status } }
+class Fault extends Error { constructor(message, status = 400, extra = {}) { super(message); this.status = status; this.extra = extra } }
+// JS copy of src/lib/scan/codes.ts (types removed).
+const lengths = { ean_13: 13, ean_8: 8, upc_a: 12, upc_e: 8 }
+const digits = /^\d+$/
+function checkDigit(body) { let s = 0; for (let i = 0; i < body.length; i++) { const n = body.charCodeAt(body.length - 1 - i) - 48; s += i % 2 === 0 ? n * 3 : n } return (10 - s % 10) % 10 }
+const validCode = (code) => checkDigit(code.slice(0, -1)) === Number(code.at(-1))
+function expandUpcE(e) {
+  const [d1, d2, d3, d4, d5, d6] = e.slice(1, 7)
+  const body = d6 <= '2' ? d1 + d2 + d6 + '0000' + d3 + d4 + d5 : d6 === '3' ? d1 + d2 + d3 + '00000' + d4 + d5 : d6 === '4' ? d1 + d2 + d3 + d4 + '00000' + d5 : d1 + d2 + d3 + d4 + d5 + '0000' + d6
+  return e[0] + body + e[7]
+}
+function normaliseCode(raw, format) {
+  const v = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  if (!v) return null
+  if (format && format in lengths) {
+    if (!digits.test(v) || v.length !== lengths[format]) return null
+    if (format === 'upc_e') { if (v[0] !== '0' && v[0] !== '1') return null; const a = expandUpcE(v); return validCode(a) ? '0' + a : null }
+    if (!validCode(v)) return null
+    return format === 'upc_a' ? '0' + v : v
+  }
+  if (digits.test(v) && (v.length === 12 || v.length === 13) && validCode(v)) return v.length === 12 ? '0' + v : v
+  return v.toUpperCase()
+}
+const isLocationCode = (v) => /^[A-Z0-9-]{1,20}$/.test(v)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const bad = (path, msg = 'Invalid input') => { throw new Fault(`${path}: ${msg}`, 400) }
 const v = {
@@ -31,6 +81,8 @@ const v = {
   bool: (x, p) => (typeof x === 'boolean' ? x : bad(p, 'Invalid input: expected boolean')),
   int: (x, p, min = 0, max = 1e9) => (Number.isInteger(x) && x >= min && x <= max ? x : bad(p, 'Invalid input: expected integer')),
   date: (x, p) => (x === null || (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) ? x : bad(p, 'Invalid ISO date')),
+  // The worker's z.iso.datetime({ offset: true }): a date-time with Z or a +hh:mm offset.
+  datetime: (x, p) => (typeof x === 'string' && z.iso.datetime({ offset: true }).safeParse(x).success ? x : bad(p, 'Invalid ISO datetime')),
   oneOf: (x, p, list) => (list.includes(x) ? x : bad(p, 'Invalid option')),
   obj: (x, p) => (x && typeof x === 'object' && !Array.isArray(x) ? x : bad(p, 'Invalid input: expected object')),
   arr: (x, p, min, max) => (Array.isArray(x) && x.length >= min && x.length <= max ? x : bad(p, 'Invalid input: expected array')),
@@ -38,9 +90,9 @@ const v = {
 }
 const line = (x, p) => { v.obj(x, p); return { item: v.uuid(x.item, p + '.item'), quantity: v.int(x.quantity, p + '.quantity', 1, 1000000) } }
 const schemas = {
-  item: (b) => ({ name: v.short(b.name, 'name'), sku: v.short(b.sku, 'sku'), size: v.blank(b.size, 'size'), manufacturer: v.blank(b.manufacturer, 'manufacturer'), category: v.oneOf(b.category, 'category', ['uniform', 'office', 'it', 'site']), threshold: v.int(b.threshold, 'threshold', 0), requestable: v.bool(b.requestable, 'requestable'), serialized: b.serialized === undefined ? false : v.bool(b.serialized, 'serialized') }),
+  item: (b) => ({ name: v.short(b.name, 'name'), sku: v.short(b.sku, 'sku'), size: v.blank(b.size, 'size'), manufacturer: v.blank(b.manufacturer, 'manufacturer'), category: v.oneOf(b.category, 'category', ['uniform', 'office', 'it', 'site']), threshold: v.int(b.threshold, 'threshold', 0), requestable: v.bool(b.requestable, 'requestable'), serialized: b.serialized === undefined ? false : v.bool(b.serialized, 'serialized'), ...(b.barcodes !== undefined && { barcodes: v.arr(b.barcodes, 'barcodes', 0, 50).map((x, i) => (typeof x === 'string' && x.length <= 250 ? x : bad(`barcodes.${i}`, 'Invalid string: at most 250 characters'))) }) }),
   manufacturer: (b) => ({ name: v.short(b.name, 'name') }),
-  location: (b) => ({ name: v.short(b.name, 'name'), type: v.oneOf(b.type, 'type', ['room', 'shelf', 'bin']) }),
+  location: (b) => ({ name: v.short(b.name, 'name'), type: v.oneOf(b.type, 'type', ['room', 'shelf', 'bin']), ...(b.code !== undefined && { code: typeof b.code === 'string' && b.code.length <= 40 ? b.code : bad('code', 'Invalid string: at most 40 characters') }) }),
   reason: (b) => ({ name: v.short(b.name, 'name') }),
   employee: (b) => ({ name: v.short(b.name, 'name'), phone: v.blank(b.phone, 'phone'), number: v.blank(b.number, 'number'), group: v.blank(b.group, 'group'), ended: v.date(b.ended, 'ended') }),
   site: (b) => ({ name: v.short(b.name, 'name'), checklist: v.arr(b.checklist, 'checklist', 1, 100).map((x, i) => v.short(x, `checklist.${i}`)) }),
@@ -60,10 +112,26 @@ function decodeSub(token) {
 }
 const emailFor = (role) => `${role}@demo.example`
 
+// A few entries at fixed times before the fixture NOW, so the Activity page isn't empty on first load.
+function seedAudit(data) {
+  const ago = (hours) => new Date(Date.parse(NOW) - hours * 3600000).toISOString()
+  const cap = data.records.find((r) => r.kind === 'item' && r.data.sku === 'UNI-CAP-OS')
+  const employee = data.records.find((r) => r.kind === 'employee')
+  const request = data.records.find((r) => r.kind === 'request')
+  const entries = [
+    { actor: null, action: 'request.submitted', record: request.id, details: { created: true, changes: Object.keys(request.data).map((field) => ({ field })) }, created_at: ago(72) },
+    { actor: ids.issuer, action: 'stock.receive', record: '00000000-0000-4000-8000-000000000f01', details: { item: cap.id, location: ids.mainRoom, quantity: 12 }, created_at: ago(48) },
+    { actor: ids.manager, action: 'location.save', record: ids.bin2, details: { created: false, changes: [{ field: 'code' }] }, created_at: ago(60) },
+    { actor: ids.manager, action: 'item.save', record: cap.id, details: { created: false, changes: [{ field: 'threshold', before: 2, after: 5 }] }, created_at: ago(24) },
+    { actor: ids.manager, action: 'employee.save', record: employee.id, details: { created: false, changes: [{ field: 'group' }] }, created_at: ago(2) },
+  ]
+  return entries.map((e, i) => ({ id: i + 1, ...e }))
+}
+
 function freshState(role) {
   const data = buildDataset()
   const accounts = Object.keys(roles).map((r) => ({ ...staffFor(r), email: emailFor(r), active: true, auth_after: 0 }))
-  return { ...data, accounts, role, commands: new Map(), audit: [], holds: {}, tokens: new Map() }
+  return { ...data, accounts, role, commands: new Map(), audit: seedAudit(data).reverse(), holds: {}, tokens: new Map() }
 }
 
 /** Minimal parser for Cloudflare `_headers` files: path patterns (with *) followed by indented `Name: value` lines. */
@@ -103,9 +171,19 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     state.records.unshift({ id, kind, data, created_at: t, updated_at: t, closed_at: null })
     return id
   }
-  const audit = (s, action, record = null) => state.audit.unshift({ id: state.audit.length + 1, actor: s.id, action, record, created_at: nowIso() })
+  const audit = (s, action, record = null, details = null) => state.audit.unshift({ id: state.audit.length + 1, actor: s?.id ?? null, action, record, details: details ?? null, created_at: nowIso() })
   const can = (s, ...p) => s.superadmin || p.some((x) => s.permissions.includes(x))
   const need = (s, ...p) => { if (!can(s, ...p)) throw new Fault('Permission required', 403) }
+  const codesOf = (k, d) => {
+    const out = new Set(), put = (x) => { const n = typeof x === 'string' ? normaliseCode(x) : null; if (n) out.add(n) }
+    if (k === 'item') { put(d?.sku); if (Array.isArray(d?.barcodes)) d.barcodes.forEach(put) }
+    if (k === 'location') put(d?.code)
+    if (k === 'asset') put(d?.tag)
+    return out
+  }
+  const assertFree = (self, values, message = (val, label) => `${val} is already used by ${label}`) => {
+    for (const val of values) for (const r of state.records) if (['item', 'location', 'asset'].includes(r.kind) && r.id !== self && codesOf(r.kind, r.data).has(val)) { const label = recordLabel(r); throw new Fault(message(val, label), 409, { owner: { kind: r.kind, id: r.id, label } }) }
+  }
   const siteAccess = (s, id) => can(s, 'sites') || s.sites.includes(id)
   const claim = (id, s, action) => {
     const prev = state.commands.get(id)
@@ -150,7 +228,9 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     return tx(() => {
       if (new Set(data.lines.map((l) => l.item)).size !== data.lines.length) throw new Fault('Combine duplicate item lines')
       for (const l of data.lines) { const r = find(l.item, 'item'); if (!r.data.requestable || r.data.category !== 'uniform') throw new Fault('Item is unavailable for requests') }
-      return [{ id: add('request', { ...data, status: 'pending', issued: {} }) }, 201]
+      const created = add('request', { ...data, status: 'pending', issued: {} })
+      audit(null, 'request.submitted', created, { created: true, changes: describeChange('request', null, find(created, 'request').data) })
+      return [{ id: created }, 201]
     })
   })
   route('POST', '/api/onboarding/password', () => ({ ok: true }))
@@ -169,6 +249,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       id: v.opt(v.uuid)(b.id, 'id'), email: typeof b.email === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email) ? b.email : bad('email', 'Invalid email address'),
       active: v.bool(b.active, 'active'), permissions: v.arr(b.permissions, 'permissions', 0, 100).map((p, i) => v.oneOf(p, `permissions.${i}`, permissionNames)),
       sites: v.arr(b.sites, 'sites', 0, 100).map((x, i) => v.uuid(x, `sites.${i}`)),
+      name: b.name === undefined ? undefined : typeof b.name === 'string' && b.name.trim().length <= 80 ? b.name.trim() : bad('name', 'Invalid string: at most 80 characters'),
     }
     if (input.id === s.id) throw new Fault('Account change is restricted', 403)
     let id = input.id, initial = null
@@ -178,9 +259,20 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       initial = { password: randomBytes(9).toString('base64url'), expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() }
     }
     const existing = state.accounts.find((a) => a.id === id)
-    if (existing) { if (!existing.superadmin) Object.assign(existing, { active: input.active, permissions: input.permissions, sites: input.sites }) }
-    else state.accounts.push({ id, email: input.email, active: input.active, superadmin: false, permissions: input.permissions, sites: input.sites, auth_after: 0 })
-    audit(s, 'staff.access', id)
+    const before = existing && { active: existing.active, permissions: existing.permissions, sites: existing.sites, name: existing.name ?? null }
+    if (existing) { if (!existing.superadmin) Object.assign(existing, { active: input.active, permissions: input.permissions, sites: input.sites }, input.name === undefined ? {} : { name: input.name || null }) }
+    else state.accounts.push({ id, email: input.email, active: input.active, superadmin: false, permissions: input.permissions, sites: input.sites, name: input.name || null, auth_after: 0 })
+    if (!existing?.superadmin) {
+      const next = { active: input.active, permissions: input.permissions, sites: input.sites, name: input.name === undefined ? before?.name ?? null : input.name || null }
+      const changes = []
+      if (before?.active !== next.active) changes.push({ field: 'active', ...(before && { before: before.active }), after: next.active })
+      for (const field of ['permissions', 'sites']) {
+        const was = before?.[field] ?? [], added = next[field].filter((x) => !was.includes(x)), removed = was.filter((x) => !next[field].includes(x))
+        if (added.length || removed.length) changes.push({ field, added, removed })
+      }
+      if ((before?.name ?? null) !== next.name) changes.push({ field: 'name' })
+      audit(s, 'staff.access', id, { created: !existing, changes })
+    }
     return initial ? { id, temporaryPassword: initial.password, expiresAt: initial.expiresAt } : { id }
   })
   staffRoute('POST', '/api/staff/accounts/:id/temporary-password', ({ params }, s) => {
@@ -197,10 +289,12 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       || (['item', 'location', 'terms'].includes(k) && can(s, 'issue', 'approve', 'purchasing', 'sites'))
       || (k === 'employee' && can(s, 'approve', 'issue'))
       || (k === 'request' && can(s, 'issue'))
-      || (['site', 'check'].includes(k) && can(s, 'check', 'sites'))).map(([k]) => k)
+      || (['site', 'check'].includes(k) && can(s, 'check', 'sites'))
+      || (['order', 'supplier'].includes(k) && can(s, 'inventory'))).map(([k]) => k)
     const rows = state.records.filter((r) => kinds.includes(r.kind)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return rows.filter((r) => r.kind === 'site' ? siteAccess(s, r.id) : r.kind === 'check' ? siteAccess(s, r.data.site) : r.kind === 'terms' && !can(s, 'admin') ? r.closed_at === null : true).map((r) => {
       if (r.kind === 'check' && !can(s, 'gps')) { const { gps, ...data } = r.data; return { ...r, data } }
+      if (r.kind === 'supplier' && !can(s, 'purchasing')) { const { notes, ...data } = r.data; return { ...r, data } }
       return r
     })
   })
@@ -211,21 +305,63 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     const b = v.obj(body, 'body')
     const rid = v.opt(v.uuid)(b.id, 'id')
     const data = schemas[kind](v.obj(b.data, 'data'))
+    let barcodes, code
+    if (kind === 'item' && data.barcodes !== undefined) {
+      const seen = new Set()
+      for (const raw of data.barcodes) { const n = normaliseCode(raw); if (!n) throw new Fault(`Barcode "${raw}" isn't valid`); seen.add(n) }
+      if (seen.size > 10) throw new Fault('An item can have at most 10 barcodes')
+      barcodes = [...seen]
+    }
+    if (kind === 'location') {
+      if (data.code !== undefined) { code = normaliseCode(data.code) ?? ''; if (code && !isLocationCode(code)) throw new Fault('Location codes use 1–20 letters, numbers or dashes') }
+      if (!rid && !code) throw new Fault('Add a location code')
+    }
+    // Edits keep a stored value when the key is missing: older app copies send records without it.
+    const finish = (old) => {
+      const out = { ...data }; delete out.barcodes; delete out.code
+      const bc = barcodes ?? old?.barcodes, cd = code ?? old?.code
+      if (kind === 'item' && bc?.length) out.barcodes = bc
+      if (kind === 'location' && cd) out.code = cd
+      return out
+    }
+    let previous = null, saved = null
     const id = tx(() => {
       if (kind === 'terms') { for (const r of state.records) if (r.kind === 'terms' && r.closed_at === null) r.closed_at = nowIso() }
       if (kind === 'order') { find(data.supplier, 'supplier'); for (const l of data.lines) find(l.item, 'item') }
       if (kind === 'asset') { if (!find(data.item, 'item').data.serialized) throw new Fault('Select a SKU configured for individual asset tracking') }
-      if (!rid) return add(kind, kind === 'order' ? { ...data, status: 'open' } : data)
+      if (!rid) { const next = finish(); assertFree(null, [...codesOf(kind, next)]); saved = next; return add(kind, kind === 'order' ? { ...data, status: 'open' } : next) }
       if (['terms', 'asset', 'order'].includes(kind)) throw new Fault('This record cannot be edited directly')
       const cur = find(rid, kind)
       if (kind === 'item' && Boolean(cur.data.serialized) !== data.serialized) {
         if (state.stock.some((x) => x.item === rid) || state.records.some((r) => r.kind === 'asset' && r.data.item === rid)) throw new Fault('Create a separate SKU to change tracking after stock or asset records exist', 409)
       }
-      cur.data = kind === 'asset' ? data : data; cur.updated_at = nowIso()
+      previous = cur.data
+      const next = finish(cur.data), before = codesOf(kind, cur.data)
+      assertFree(rid, [...codesOf(kind, next)].filter((x) => !before.has(x)))
+      cur.data = next; cur.updated_at = nowIso()
+      saved = next
       return rid
     })
-    audit(s, kind + '.save', id)
+    audit(s, kind + '.save', id, { created: !rid, changes: describeChange(kind, previous, saved ?? data) })
     return { id }
+  })
+  staffRoute('POST', '/api/staff/items/:id/barcodes', ({ params, body }, s) => {
+    need(s, 'inventory')
+    const id = v.uuid(params[0], 'id'), b = v.obj(body, 'body')
+    if (typeof b.code !== 'string' || b.code.length > 250) bad('code', 'Invalid string')
+    const code = normaliseCode(b.code)
+    if (!code) throw new Fault('Enter a barcode')
+    let added = false
+    tx(() => {
+      const item = find(id, 'item')
+      if (codesOf('item', item.data).has(code)) return
+      assertFree(id, [code], (val, label) => 'Already linked to ' + label)
+      if ((item.data.barcodes ?? []).length >= 10) throw new Fault('An item can have at most 10 barcodes')
+      item.data = { ...item.data, barcodes: [...(item.data.barcodes ?? []), code] }; item.updated_at = nowIso()
+      added = true
+    })
+    if (added) audit(s, 'item.barcode_add', id, { created: false, changes: [{ field: 'barcodes', added: [code], removed: [] }] })
+    return { ok: true, code }
   })
   staffRoute('POST', '/api/staff/requests/:id', ({ params, body }, s) => {
     need(s, 'approve')
@@ -243,7 +379,73 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     return { ok: true }
   })
   staffRoute('GET', '/api/staff/stock', (c, s) => { need(s, 'inventory', 'issue', 'purchasing', 'sites'); return state.stock })
-  staffRoute('GET', '/api/staff/movements', (c, s) => { need(s, 'inventory', 'issue'); return [...state.movements].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 500) })
+  staffRoute('GET', '/api/staff/movements', (c, s) => { need(s, 'inventory', 'issue'); return [...state.movements].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 500).map((m) => ({ ...m, actor_name: state.accounts.find((a) => a.id === m.actor)?.name ?? null })) })
+  // Mirrors GET /api/staff/activity in worker.ts.
+  const activityQuery = (q) => {
+    const out = { limit: 50 }
+    if (q.person !== undefined) out.person = ['public', 'system'].includes(q.person) ? q.person : v.uuid(q.person, 'person')
+    if (q.type !== undefined) out.type = v.oneOf(q.type, 'type', Object.keys(activityTypes))
+    if (q.record !== undefined) out.record = v.uuid(q.record, 'record').toLowerCase()
+    if (q.q !== undefined) out.q = q.q.length <= 100 ? q.q.toLowerCase() : bad('q', 'Invalid string: at most 100 characters')
+    for (const k of ['from', 'to']) if (q[k] !== undefined) out[k] = Date.parse(v.datetime(q[k], k))
+    if (q.before !== undefined) out.before = /^\d{1,18}$/.test(q.before) ? Number(q.before) : bad('before', 'Invalid string: must match pattern')
+    if (q.limit !== undefined) out.limit = v.int(Number(q.limit), 'limit', 1, 200)
+    return out
+  }
+  const recordText = (r) => r.kind === 'item' ? [r.data.name, r.data.sku, r.data.size].filter(Boolean).join(' ') : r.kind === 'location' ? [r.data.name, r.data.code].filter(Boolean).join(' ') : r.kind === 'asset' ? r.data.tag : r.kind === 'request' ? shortId('R', r.id) : r.kind === 'order' ? shortId('PO', r.id) : ''
+  const recordLabel = (r) => {
+    const d = r.data, text = (x) => (typeof x === 'string' ? x : '')
+    if (r.kind === 'item') return text(d.name) + (text(d.size) ? ' · ' + text(d.size) : '')
+    if (r.kind === 'location') return text(d.name) + (text(d.code) ? ' (' + text(d.code) + ')' : '')
+    if (r.kind === 'asset') return text(d.tag)
+    if (r.kind === 'request') return shortId('R', r.id)
+    if (r.kind === 'order') return shortId('PO', r.id)
+    if (r.kind === 'employee') return 'Employee ' + shortId('E', r.id)
+    if (['manufacturer', 'reason', 'supplier', 'site'].includes(r.kind)) return text(d.name)
+    if (r.kind === 'terms') return 'Terms of issue'
+    if (r.kind === 'check') return 'Site check'
+    return 'Removed record'
+  }
+  staffRoute('GET', '/api/staff/activity', ({ query }, s) => {
+    const p = activityQuery(query), admin = can(s, 'admin')
+    if (!admin) {
+      const r = p.record && can(s, 'inventory') ? state.records.find((x) => x.id === p.record) : undefined
+      if (!r || !['item', 'location', 'asset'].includes(r.kind)) throw new Fault('Permission required', 403)
+    }
+    const view = (a) => {
+      const m = state.movements.find((x) => x.id === a.record), isUuid = (x) => typeof x === 'string' && UUID.test(x)
+      const item = a.action.startsWith('stock.') ? (isUuid(a.details?.item) ? a.details.item : m?.item ?? null) : null
+      const tid = a.action.startsWith('stock.') ? item : m ? m.item : a.record
+      return { a, m, item, t: tid && state.records.find((x) => x.id === tid), actor: a.actor && state.accounts.find((x) => x.id === a.actor) }
+    }
+    const rows = state.audit.map(view).filter(({ a, m, item, t, actor }) => {
+      if (p.person === 'public') { if (a.actor || a.action !== 'request.submitted') return false }
+      else if (p.person === 'system') { if (a.actor || a.action !== 'retention.run') return false }
+      else if (p.person && a.actor !== p.person) return false
+      if (p.type && !actionMatches(a.action, activityTypes[p.type])) return false
+      if (p.record && !(a.record === p.record || [a.details?.item, a.details?.location, a.details?.destination, a.details?.asset?.toLowerCase()].includes(p.record) || a.details?.lines?.some((l) => l.item === p.record || l.location === p.record)
+        || (!a.details && a.action.startsWith('stock.') && m && [m.item, m.location, m.destination].includes(p.record)))) return false
+      if (p.q && ![actor?.name, t ? recordText(t) : '', admin ? actor?.email : '', a.details?.reference].some((x) => (x ?? '').toLowerCase().includes(p.q))) return false
+      const at = Date.parse(a.created_at)
+      return !(p.from !== undefined && at < p.from) && !(p.to !== undefined && at >= p.to) && !(p.before !== undefined && a.id >= p.before)
+    }).sort((x, y) => y.a.id - x.a.id).slice(0, p.limit)
+    const entries = rows.map(({ a, item, t, actor }) => {
+      const rid = item ?? a.record, due = new Date(a.created_at)
+      // Postgres `+ interval '1 year'` maps 29 February to 28 February; setUTCFullYear alone would give 1 March.
+      if (due.getUTCMonth() === 1 && due.getUTCDate() === 29) due.setUTCDate(28)
+      due.setUTCFullYear(due.getUTCFullYear() + 1)
+      // A staff.* entry's record is a staff account: its name, else (admins only) its email.
+      const ts = a.action.startsWith('staff.') && a.record ? state.accounts.find((x) => x.id === a.record) : undefined
+      const staffRecord = ts ? { id: ts.id, kind: 'staff', label: ts.name || (admin && ts.email) || 'Staff account' } : { id: a.record, kind: null, label: 'Removed account' }
+      return {
+        id: String(a.id), at: new Date(a.created_at).toISOString(),
+        actor: a.actor ? { id: a.actor, name: actor?.name ?? null, ...(admin && { email: actor?.email }) } : { kind: a.action === 'request.submitted' ? 'public' : 'system' },
+        action: a.action, record: t ? { id: t.id, kind: t.kind, label: recordLabel(t) } : a.action.startsWith('staff.') && a.record ? staffRecord : rid ? { id: rid, kind: null, label: 'Removed record' } : null,
+        details: a.details, hold: Boolean(state.holds[a.id + ':audit']), removableFrom: due.toISOString(),
+      }
+    })
+    return { entries, next: entries.length === p.limit ? entries.at(-1).id : null }
+  })
   // Mirrors GET /api/staff/holdings in worker.ts: issued minus returned, lost and damaged over the full history.
   staffRoute('GET', '/api/staff/holdings', (c, s) => {
     need(s, 'inventory', 'issue')
@@ -268,7 +470,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     }
     if (b.order && b.kind !== 'receive') throw new Fault('Purchase orders only accept receipts')
     const employeeKinds = ['issue', 'return', 'lost', 'damaged']
-    need(s, b.order ? 'purchasing' : employeeKinds.includes(b.kind) ? 'issue' : 'inventory')
+    need(s, ...(b.order ? ['purchasing', 'inventory'] : [employeeKinds.includes(b.kind) ? 'issue' : 'inventory']))
     tx(() => {
       if (!claim(b.id, s, 'movement')) return
       const sk = find(b.item, 'item')
@@ -298,9 +500,10 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       if (b.order) {
         const r = find(b.order, 'order')
         if (b.kind !== 'receive' || r.closed_at) throw new Fault('Order cannot be received', 409)
-        const received = { ...r.data.received, [b.item]: (r.data.received?.[b.item] ?? 0) + b.quantity }
-        if (received[b.item] > r.data.lines.filter((l) => l.item === b.item).reduce((sum, l) => sum + l.quantity, 0)) throw new Fault('Quantity exceeds order', 409)
-        const done = r.data.lines.every((l) => received[l.item] >= l.quantity)
+        const { ordered, received } = orderFigures(r.data), item = b.item.toLowerCase()
+        received[item] = (received[item] ?? 0) + b.quantity
+        if (received[item] > (ordered[item] ?? 0)) throw new Fault('Quantity exceeds order', 409)
+        const done = orderComplete(ordered, received)
         r.data = { ...r.data, received, status: done ? 'received' : 'partial' }
         r.closed_at = done ? nowIso() : null
         r.updated_at = nowIso()
@@ -323,7 +526,127 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       } else updateBalance(b.item, b.location, a, i)
       const details = JSON.parse(JSON.stringify({ reason: b.reason, condition: b.condition, terms: b.terms, signature: b.signature, accepted: b.accepted, order: b.order, request: b.request, asset: b.asset }))
       state.movements.unshift({ id: b.id, item: b.item, location: b.location, destination: b.destination ?? null, employee: b.employee ?? null, actor: s.id, kind: b.kind, quantity: b.quantity, details, created_at: nowIso() })
-      audit(s, 'stock.' + b.kind, b.id)
+      audit(s, 'stock.' + b.kind, b.id, JSON.parse(JSON.stringify({ item: b.item.toLowerCase(), location: b.location.toLowerCase(), destination: b.destination?.toLowerCase(), quantity: b.quantity, request: b.request, order: b.order, asset: b.asset?.toLowerCase() })))
+    })
+    return { ok: true }
+  })
+  // Mirrors postCount in src/worker.ts.
+  const postCount = (raw, s) => {
+    const b = {
+      id: v.uuid(raw.id, 'id').toLowerCase(), kind: 'count', location: v.uuid(raw.location, 'location').toLowerCase(), startedAt: v.datetime(raw.startedAt, 'startedAt'),
+      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), counted: v.int(l.counted, `lines.${i}.counted`, 0, 1000000), expected: v.int(l.expected, `lines.${i}.expected`, 0, 1000000) } }),
+    }
+    need(s, 'inventory')
+    if (new Set(b.lines.map((l) => l.item.toLowerCase())).size < b.lines.length || new Set(b.lines.map((l) => l.id.toLowerCase())).size < b.lines.length) throw new Fault('Each item can appear once in a count')
+    return tx(() => {
+      if (!claim(b.id, s, 'count')) {
+        const entry = state.audit.find((a) => a.action === 'count.post' && a.details?.list === b.id)
+        const order = (entry?.details.lines ?? []).map((l) => l.item)
+        const posted = state.movements.filter((m) => m.details?.list === b.id)
+          .map((m) => ({ id: m.id, item: m.item, kind: m.kind, quantity: m.quantity, reason: m.details.reason, before: m.details.before, counted: m.details.counted }))
+          .sort((x, y) => order.indexOf(x.item) - order.indexOf(y.item))
+        return { replayed: true, posted, unchanged: entry?.details.unchanged ?? 0 }
+      }
+      const place = state.records.find((r) => r.id === b.location)
+      if (place?.kind === 'site') throw new Fault('Sites are counted with the movement form')
+      if (place?.kind !== 'location') throw new Fault('Record not found', 404)
+      for (const l of [...b.lines].sort((x, y) => (x.item < y.item ? -1 : x.item > y.item ? 1 : 0))) {
+        const sku = find(l.item, 'item')
+        if (sku.data.serialized) throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be counted here`)
+      }
+      const touches = (m, item) => m.item === item && (m.location === b.location || m.destination === b.location)
+      const conflicts = []
+      for (const l of b.lines) {
+        const now = state.stock.find((r) => r.item === l.item && r.location === b.location)?.available ?? 0
+        if (now === l.expected) continue
+        const last = state.movements.find((m) => touches(m, l.item))
+        conflicts.push({ line: l.id, item: l.item, expected: l.expected, now, ...(last && { last: { kind: last.kind, quantity: last.quantity, at: last.created_at } }) })
+      }
+      if (conflicts.length) throw new Fault('Stock changed while you were counting. Nothing was posted.', 409, { conflicts })
+      const posted = []
+      for (const l of b.lines) {
+        const diff = l.counted - l.expected
+        if (!diff) continue
+        const kind = diff > 0 ? 'increase' : 'decrease', quantity = Math.abs(diff)
+        const reason = state.movements.some((m) => touches(m, l.item)) ? 'Stock count' : 'Opening count'
+        updateBalance(l.item, b.location, ...stockDelta(kind, quantity))
+        state.movements.unshift({ id: l.id, item: l.item, location: b.location, destination: null, employee: null, actor: s.id, kind, quantity, details: { reason, list: b.id, before: l.expected, counted: l.counted }, created_at: nowIso() })
+        posted.push({ id: l.id, item: l.item.toLowerCase(), kind, quantity, reason, before: l.expected, counted: l.counted })
+      }
+      const unchanged = b.lines.length - posted.length
+      audit(s, 'count.post', b.location, { list: b.id, location: b.location.toLowerCase(), startedAt: b.startedAt, increases: posted.filter((p) => p.kind === 'increase').length, decreases: posted.filter((p) => p.kind === 'decrease').length, unchanged, lines: b.lines.map((l) => ({ item: l.item.toLowerCase(), before: l.expected, counted: l.counted })) })
+      return { ok: true, posted, unchanged }
+    })
+  }
+  // Mirrors postReceive in src/worker.ts.
+  const postReceive = (raw, s) => {
+    const reference = raw.reference === undefined ? undefined : typeof raw.reference === 'string' && raw.reference.trim().length <= 40 ? raw.reference.trim() : bad('reference', 'Too big: expected string to have <=40 characters')
+    const b = {
+      id: v.uuid(raw.id, 'id').toLowerCase(), order: v.opt(v.uuid)(raw.order, 'order')?.toLowerCase(), reference: reference || undefined,
+      lines: v.arr(raw.lines, 'lines', 1, 500).map((l, i) => { v.obj(l, `lines.${i}`); return { id: v.uuid(l.id, `lines.${i}.id`).toLowerCase(), item: v.uuid(l.item, `lines.${i}.item`).toLowerCase(), location: v.uuid(l.location, `lines.${i}.location`).toLowerCase(), quantity: v.int(l.quantity, `lines.${i}.quantity`, 1, 1000000) } }),
+    }
+    if (!b.order && !can(s, 'inventory')) throw new Fault('Receiving without a purchase order needs the inventory permission', 403)
+    if (new Set(b.lines.map((l) => l.id)).size < b.lines.length || new Set(b.lines.map((l) => l.item + ' ' + l.location)).size < b.lines.length) throw new Fault('Each item can appear once per bin')
+    const orderState = (id) => { const r = state.records.find((x) => x.id === id && x.kind === 'order'); return { id, status: String(r?.data.status ?? 'open'), received: orderFigures(r?.data ?? { lines: [] }).received } }
+    const byItemThenPlace = (x, y) => (x.item < y.item ? -1 : x.item > y.item ? 1 : x.location < y.location ? -1 : x.location > y.location ? 1 : 0)
+    return tx(() => {
+      if (!claim(b.id, s, 'receive')) {
+        const entry = state.audit.find((a) => a.action === 'receive.post' && a.details?.list === b.id)
+        const at = (entry?.details.lines ?? []).map((l) => l.item + ' ' + l.location)
+        const posted = state.movements.filter((m) => m.details?.list === b.id).map((m) => ({ id: m.id, item: m.item, location: m.location, quantity: m.quantity }))
+          .sort((x, y) => at.indexOf(x.item + ' ' + x.location) - at.indexOf(y.item + ' ' + y.location))
+        return { replayed: true, posted, ...(b.order ? { order: orderState(b.order) } : {}) }
+      }
+      for (const place of new Set(b.lines.map((l) => l.location))) {
+        const r = state.records.find((x) => x.id === place)
+        if (r?.kind === 'site') throw new Fault('Deliveries to a site are recorded with the movement form')
+        if (r?.kind !== 'location') throw new Fault('Record not found', 404)
+      }
+      const names = new Map()
+      for (const item of [...new Set(b.lines.map((l) => l.item))].sort()) {
+        const sku = find(item, 'item')
+        if (sku.data.serialized) throw new Fault(`${sku.data.name} is tracked as individual assets, so it can't be received here`)
+        names.set(item, String(sku.data.name))
+      }
+      let reason = 'Delivery received', order
+      if (b.order) {
+        const r = find(b.order, 'order'), number = shortId('PO', r.id)
+        if (r.closed_at) throw new Fault(`${number} is closed. Nothing was posted.`, 409, { code: 'order_closed' })
+        const { ordered, received } = orderFigures(r.data)
+        for (const [item, name] of names) if (!ordered[item]) throw new Fault(`${name} isn't on ${number}`)
+        const next = { ...received }
+        for (const l of b.lines) next[l.item] = (next[l.item] ?? 0) + l.quantity
+        if ([...names.keys()].some((item) => next[item] > ordered[item])) throw new Fault(`More than is still to come on ${number}. Nothing was posted.`, 409, { code: 'over_receipt', received })
+        const done = orderComplete(ordered, next), status = done ? 'received' : 'partial'
+        r.data = { ...r.data, received: next, status }
+        r.closed_at = done ? nowIso() : null
+        r.updated_at = nowIso()
+        reason = number; order = { id: b.order, status, received: next }
+      }
+      for (const l of [...b.lines].sort(byItemThenPlace)) {
+        updateBalance(l.item, l.location, ...stockDelta('receive', l.quantity))
+        state.movements.unshift({ id: l.id, item: l.item, location: l.location, destination: null, employee: null, actor: s.id, kind: 'receive', quantity: l.quantity, details: { reason, ...(b.reference ? { reference: b.reference } : {}), list: b.id, ...(b.order ? { order: b.order } : {}) }, created_at: nowIso() })
+      }
+      audit(s, 'receive.post', b.order ?? null, { list: b.id, ...(b.order ? { order: b.order } : {}), ...(b.reference ? { reference: b.reference } : {}), units: b.lines.reduce((n, l) => n + l.quantity, 0), bins: new Set(b.lines.map((l) => l.location)).size, lines: b.lines.map((l) => ({ item: l.item, location: l.location, quantity: l.quantity })) })
+      return { ok: true, posted: b.lines.map((l) => ({ id: l.id, item: l.item, location: l.location, quantity: l.quantity })), ...(order ? { order } : {}) }
+    })
+  }
+  // Mirrors POST /api/staff/movements/batch in src/worker.ts: a stock count, or a delivery.
+  staffRoute('POST', '/api/staff/movements/batch', ({ body }, s) => {
+    need(s, 'inventory', 'purchasing')
+    const raw = v.obj(body, 'body')
+    return v.oneOf(raw.kind, 'kind', ['count', 'receive']) === 'count' ? postCount(raw, s) : postReceive(raw, s)
+  })
+  staffRoute('POST', '/api/staff/labels/printed', ({ body }, s) => {
+    need(s, 'inventory', 'issue', 'purchasing', 'sites')
+    const raw = v.obj(body, 'body')
+    const b = {
+      id: v.uuid(raw.id, 'id'), printed: v.datetime(raw.printed, 'printed'),
+      labels: v.arr(raw.labels, 'labels', 1, 500).map((l, i) => ({ kind: v.oneOf(l?.kind, `labels.${i}.kind`, ['item', 'location', 'asset']), id: v.uuid(l?.id, `labels.${i}.id`).toLowerCase(), value: v.short(l?.value, `labels.${i}.value`) })),
+    }
+    tx(() => {
+      if (!claim(b.id, s, 'labels')) return
+      audit(s, 'labels.printed', b.labels.length === 1 ? b.labels[0].id : null, { count: b.labels.length, printed: b.printed, labels: b.labels })
     })
     return { ok: true }
   })
@@ -369,8 +692,11 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
   })
   staffRoute('GET', '/api/staff/push/key', () => ({ publicKey: undefined }))
   staffRoute('POST', '/api/staff/push/subscribe', () => { throw new Fault('Browser notifications are not configured', 503) })
-  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }) => {
+  staffRoute('POST', '/api/staff/push/unsubscribe', ({ body }, s) => {
     if (!body || typeof body.endpoint !== 'string') bad('endpoint', 'Invalid URL')
+    // As the worker: an entry only when this person's subscription was actually removed. (Subscribing is refused here, so the map starts empty.)
+    state.pushSubscriptions ??= new Map()
+    if (state.pushSubscriptions.get(body.endpoint) === s.id) { state.pushSubscriptions.delete(body.endpoint); audit(s, 'notifications.off') }
     return { ok: true }
   })
 
@@ -405,7 +731,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
     if (!exportAllowed(s, b.kind)) throw new Fault('Permission required', 403)
     if (b.kind === 'check' || b.kind === 'gps') { if (!siteAccess(s, find(b.id, 'check').data.site)) throw new Fault('Site access required', 403) }
     state.holds[b.id + ':' + b.kind] = b.hold
-    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id)
+    audit(s, b.hold ? 'retention.hold' : 'retention.release', b.kind === 'audit' ? null : b.id, { kind: b.kind, id: b.id })
     return { ok: true }
   })
   const csvCell = (value) => {
@@ -434,7 +760,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         return [{ ...r, data: b.includeGps ? { ...report, gps } : report }]
       })
     }
-    audit(s, 'export.' + b.kind, b.id ?? null)
+    audit(s, 'export.' + b.kind, b.id ?? null, { expiryOnly: b.expiryOnly, includeGps: b.includeGps, record: b.id ?? null, rows: data.length })
     return { filename: 'guardium-' + b.kind + '.csv', csv: toCsv(data), records: b.id ? data : undefined }
   })
   staffRoute('POST', '/api/staff/import/employees', ({ body }, s) => {
@@ -453,7 +779,7 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
         if (state.records.some((r) => r.kind === 'employee' && (r.data.name.toLowerCase() === e.name.toLowerCase() || (e.phone !== '' && digits(r.data.phone) === digits(e.phone))))) throw new Fault('Resolve possible employee duplicate on row ' + e.row, 409)
         add('employee', { name: e.name, phone: e.phone, number: '', group: e.section, ended: null }); n++
       }
-      audit(s, 'import.employees')
+      audit(s, 'import.employees', null, { rows: n })
       return n
     })
     return { count }
@@ -526,7 +852,7 @@ location.replace('/');</script>`
           if (path.startsWith('/api/staff/') && !/^Bearer \S+/i.test(req.headers.authorization || '')) throw new Fault('Sign in first', 401)
           throw new Fault('Endpoint not found', 404)
         }
-        const ctx = { params: h.re.exec(path).slice(1), body: undefined, staff: undefined, host: req.headers.host ? 'http://' + req.headers.host : origin }
+        const ctx = { params: h.re.exec(path).slice(1), query: Object.fromEntries(url.searchParams), body: undefined, staff: undefined, host: req.headers.host ? 'http://' + req.headers.host : origin }
         if (path.startsWith('/api/staff/')) {
           const m = /^Bearer (\S+)$/i.exec(req.headers.authorization || '')
           if (!m) throw new Fault('Sign in first', 401)
@@ -551,7 +877,7 @@ location.replace('/');</script>`
       res.writeHead(200, { ...headers, 'Content-Type': types[ext] || 'application/octet-stream' })
       res.end(await readFile(file))
     } catch (e) {
-      if (e instanceof Fault) return send(res, e.status, { error: e.message })
+      if (e instanceof Fault) return send(res, e.status, { error: e.message, ...e.extra })
       console.error(e)
       send(res, 500, { error: 'Operation could not be completed' })
     }
