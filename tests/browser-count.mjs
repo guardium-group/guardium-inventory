@@ -13,6 +13,11 @@ const dir=await mkdtemp(join(tmpdir(),'count-'))
 /** Whether this phone still holds a staff member's saved count: read straight from IndexedDB, not from the banner, which appears only after its own async read. */
 const draftStored=(page,staffId)=>page.evaluate(id=>new Promise((ok,fail)=>{const r=indexedDB.open('guardium-checks',1);r.onerror=()=>fail(r.error);r.onsuccess=()=>{const db=r.result,g=db.transaction('local').objectStore('local').get('scan-draft:'+id);g.onsuccess=()=>{db.close();ok(g.result!==undefined)};g.onerror=()=>fail(g.error)}}),staffId)
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
+/** Polls an async page check until it returns true. Don't use page.waitForFunction for async checks: it treats the returned promise as truthy and stops at once. */
+async function until(page,check,arg,timeout=20000){
+ const end=Date.now()+timeout
+ while(!(await page.evaluate(check,arg))){if(Date.now()>end)throw new Error('Timed out waiting for: '+check);await page.waitForTimeout(200)}
+}
 async function open(browser,path='/#/scan',options={},setup,role='issuer'){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
  await setup?.(context)
@@ -45,6 +50,46 @@ async function bin2Review(page,n){
 const NO_ANSWER="Couldn't reach the server, so this count may or may not have posted. Your list is saved and locked on this phone. Try again when you have signal."
 const BATCH='**/api/staff/movements/batch'
 try{
+ // On demand: stored when Scan opens, offline after a reload.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/scan',{},undefined,'manager')
+   await until(page,()=>!!navigator.serviceWorker.controller)
+   // The worker stores only files fetched through it, so open Scan again.
+   await page.goto('about:blank');await page.goto(demo.url+'/#/scan')
+   await page.getByRole('heading',{name:'Scan',level:1}).waitFor()
+   await until(page,async()=>{const keys=(await (await caches.open('guardium-shell-v8')).keys()).map(r=>new URL(r.url).pathname);return keys.some(k=>/^\/assets\/count-[^/]+\.js$/.test(k))&&keys.some(k=>/^\/assets\/receive-[^/]+\.js$/.test(k))})
+   const entry=await page.evaluate(async()=>{const html=await (await fetch('/')).text();const src=html.match(/\/assets\/index-[^"]+\.js/)[0];return (await fetch(src)).text()})
+   assert.ok(!entry.includes('Count posted')&&!entry.includes('Pick the purchase order for this delivery.'),'Count and Receive are not in the entry bundle')
+   await context.setOffline(true)
+   await page.goto(demo.url+'/#/scan?job=count')
+   await page.getByRole('heading',{name:'Count a location',level:1}).waitFor()
+   await page.goto(demo.url+'/#/scan?job=receive')
+   await page.getByRole('heading',{name:'Receive a delivery',level:1}).waitFor()
+   console.log('✓ Count and Receive load on demand, are stored when Scan opens, and open offline after a reload')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A screen that can't download.
+ {
+  const browser=await plain()
+  try{
+   const {context,page}=await open(browser,'/#/overview',{},undefined,'manager')
+   await context.setOffline(true)
+   await page.evaluate(()=>{location.hash='#/scan?job=count'})
+   await page.getByText('Count needs one visit with signal before it works offline.').waitFor()
+   assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),1)
+   await context.setOffline(false)
+   await page.getByRole('button',{name:'Try again',exact:true}).click()
+   await page.getByRole('heading',{name:'Count a location',level:1}).waitFor()
+   await context.close()
+   const blocked=await open(browser,'/#/scan?job=receive',{serviceWorkers:'block'},c=>c.route(/\/assets\/receive-[^/]+\.js$/,r=>r.abort()),'manager')
+   await blocked.page.getByText("Couldn't load Receive. Check your signal and try again.").waitFor()
+   console.log('✓ a screen that can\'t download says why, and Try again reloads')
+   await blocked.context.close()
+  }finally{await browser.close()}
+ }
  // Only for inventory staff.
  {
   const browser=await plain()

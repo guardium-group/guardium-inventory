@@ -70,7 +70,7 @@ The device suite checks, on every size:
    - security headers on every `/api/*` response;
    - `GET /api/staff/holdings`, which needs inventory or issue access;
    - approval refuses an employee whose end date has passed (HTTP 409).
-4. **Service worker cache.** `public/sw.js` names the offline cache. It is now `guardium-shell-v7` (Release 3).
+4. **Service worker cache.** `public/sw.js` names the offline cache. It is now `guardium-shell-v8` (the screens Count and Receive load on demand).
    - A release that changes screens or routes bumps it, together with the name in `tests/browser-walkthrough.mjs`. Otherwise phones opened offline keep the old app.
    - Installed devices replace the old shell on their next online visit.
    - After a scanning release, each counting or receiving phone needs one visit with signal: open the app, close it fully, reopen it and open Scan once. This stores the scanner for offline use.

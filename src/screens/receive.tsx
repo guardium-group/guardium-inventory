@@ -10,7 +10,7 @@ import {Alert,PageHeader,SearchInput} from '../components/ui/kit'
 import {StatusBadge} from '../components/ui/badge'
 import {ConfirmDialog} from '../components/confirm-dialog'
 import {LinkPicker,itemLabel} from '../components/link-barcode'
-import {CameraNotes,LocationSheet,LockedList,SaveWarning,type BannerText} from '../components/scan-list'
+import {CameraNotes,LocationSheet,LockedList,SaveWarning} from '../components/scan-list'
 import {normaliseCode} from '../lib/scan/codes'
 import {feedback,primeAudio} from '../lib/scan/feedback'
 import {formatDate,resolveCode,shortId} from '../lib/inventory'
@@ -47,16 +47,6 @@ function orderSummary(d:ReceiveDraft){
  const s=summary(d),head='This delivery: '+plural(s.units,'unit','units')+' on '+s.onOrder+' of '+plural(s.orderLines,'line','lines')+'.'
  if(!s.left.length)return head+' After posting, the order is complete.'
  return head+' After posting, '+plural(s.left.length,'line','lines')+' still to come: '+s.left.map(x=>split(x.label).title+' ('+x.quantity+')').join(', ')+'.'
-}
-/** The Scan page banner for a delivery saved on this phone. */
-export function receiveBanner(d:ReceiveDraft):BannerText{
- const what=d.order?'Receiving '+d.order.number:'Receiving a delivery',lines=plural(d.lines.length,'line','lines')
- return {
-  title:d.pending?what+' may already have posted':what+" isn't finished",
-  detail:lines+' · '+(d.pending?'sent '+savedAt(d.sentAt??d.startedAt)+', no answer yet':'saved on this phone '+savedAt(d.startedAt)),
-  discardTitle:'Discard this delivery?',
-  discardBody:d.pending?'This delivery may already have posted. Discarding removes it from this phone only.':'The '+lines+' saved on this phone'+(d.order?' for '+d.order.number:'')+' will be deleted.',
- }
 }
 type Answer={posted:{id:string;item:string;location:string;quantity:number}[];order?:{id:string;status:string;received:Record<string,number>}}
 type Done={draft:ReceiveDraft;answer:Answer}

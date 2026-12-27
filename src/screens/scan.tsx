@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {Component,lazy,Suspense,useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
 import type {RecordRow} from '../api'
 import {useWorkspace} from '../app/workspace-data'
 import {can} from '../app/nav'
@@ -10,8 +10,7 @@ import {Sheet} from '../components/ui/sheet'
 import {AssetPanel,ItemPanel,LocationPanel} from '../components/record-panels'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmLink,ItemSearch,LinkPicker,codeChip,itemLabel} from '../components/link-barcode'
-import {Count,countBanner} from './count'
-import {Receive,receiveBanner} from './receive'
+import {countBanner,receiveBanner} from '../lib/scan/banners'
 import {SavedListBanner} from '../components/scan-list'
 import {listKey} from '../lib/scan/list-store'
 import {normaliseCode} from '../lib/scan/codes'
@@ -22,10 +21,36 @@ import {PrintLabels} from '../components/print-labels'
 
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
+/** Count and Receive download on first use. A failed download is tagged, so the boundary below handles only that. */
+class LoadFailed extends Error {}
+const loadCount=()=>import('./count'),loadReceive=()=>import('./receive')
+const Count=lazy(()=>loadCount().then(m=>({default:m.Count}),e=>{throw new LoadFailed(String(e))}))
+const Receive=lazy(()=>loadReceive().then(m=>({default:m.Receive}),e=>{throw new LoadFailed(String(e))}))
+const jobs={count:{name:'Count',title:'Count a location',Screen:Count},receive:{name:'Receive',title:'Receive a delivery',Screen:Receive}}
+
 /** `job=count` and `job=receive` render only their own screen: two camera streams at once fail on iPhones. */
 export function Scan({params}:{params:URLSearchParams}){
  const job=params.get('job')
- return job==='count'?<Count/>:job==='receive'?<Receive/>:<ScanHome params={params}/>
+ if(job==='count'||job==='receive'){const {name,title,Screen}=jobs[job];return <JobLoad key={job} name={name} title={title}><Screen/></JobLoad>}
+ return <ScanHome params={params}/>
+}
+
+/** "Loading…" while a job's screen downloads, and a message if it can't be downloaded. Any other error passes on. */
+class JobLoad extends Component<{name:string;title:string;children:ReactNode},{error:unknown}>{
+ state:{error:unknown}={error:undefined}
+ static getDerivedStateFromError(error:unknown){return {error}}
+ render(){
+  const {name,title,children}=this.props,{error}=this.state
+  if(error===undefined)return <Suspense fallback={<div><PageHeader title={title}/><p role="status" className="text-[14px] text-muted">Loading…</p></div>}>{children}</Suspense>
+  if(!(error instanceof LoadFailed))throw error
+  // A failed module download isn't retried by import() itself, so Try again reloads the app.
+  return <div>
+   <PageHeader title={title} actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/>
+   <Alert tone="error" live>{navigator.onLine?"Couldn't load "+name+'. Check your signal and try again.':name+' needs one visit with signal before it works offline.'}
+    <div className="mt-2"><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>location.reload()}>Try again</button></div>
+   </Alert>
+  </div>
+ }
 }
 
 function ScanHome({params}:{params:URLSearchParams}){
@@ -128,6 +153,11 @@ function ScanHome({params}:{params:URLSearchParams}){
 function JobBar(){
  const {staff}=useWorkspace()
  const count=can(staff,'inventory'),receive=can(staff,'inventory','purchasing')
+ // Start downloading the screens this person can open. The service worker stores them, so Count and Receive open offline later.
+ useEffect(()=>{
+  if(count)void loadCount().catch(()=>{})
+  if(receive)void loadReceive().catch(()=>{})
+ },[count,receive])
  if(!count&&!receive)return null
  return <div className="mb-4 flex flex-wrap gap-2">
   {count&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button>}
