@@ -1,16 +1,22 @@
 # Production readiness
 
-The 1 December 2026 redesign and hardening pass is local only. Nothing in it has been deployed.
+This file began with the December 2026 redesign and hardening pass. That pass is live: the redesign was deployed on 7 December 2026 (PR #2). Since then, these have also gone live:
+- sign-in hardening (PR #4);
+- the removal of authenticator apps (PR #5, 21 December);
+- the scanning releases: the activity log, scan and labels, and count on 23 December, and receive on 25 December (PRs #6 to #9, and #11).
 
 ## Verified automatically (`npm test`, `npm run test:browser`)
 
 | Area | How it's verified |
 |---|---|
-| API rules, permissions and stock integrity | `tests/worker-api.test.ts` runs the real `src/worker.ts` against Postgres. PGlite is loaded with `supabase/initial-setup.sql` and reached over the Postgres wire protocol. Only Supabase Auth and Turnstile are stubbed. 18 tests cover the items below. |
+| API rules, permissions and stock integrity | `tests/worker-api.test.ts` runs the real `src/worker.ts` against Postgres. PGlite is loaded with `supabase/initial-setup.sql` and reached over the Postgres wire protocol. Only Supabase Auth and Turnstile are stubbed. It covers the items below. |
 | Database lockdown | `tests/schema.test.ts`: row-level security on every table, `anon` and `authenticated` refused, and the restricted `guardium_worker` role able to operate |
 | UI logic | `tests/inventory.test.ts`: low stock, request progress, employee matching, holdings and label lookup |
+| Scanning, labels, count and receive logic | Unit tests: `tests/scan-codes.test.ts`, `labels.test.ts`, `labels-pdf.test.ts`, `label-log.test.ts`, `activity.test.ts`, `count.test.ts`, `receive.test.ts`, `orders.test.ts`, `list-store.test.ts` and `post-list.test.ts` |
 | End-to-end flows | `tests/browser-walkthrough.mjs`, run at desktop and phone sizes. See below. |
 | Responsive layout, touch and roles | `tests/browser-devices.mjs`, on 9 screen sizes from 320 to 1920 px. See below. |
+| Activity log | `tests/browser-activity.mjs`: the Activity page, a record's history and who can see what |
+| Scan, count and receive | `tests/browser-scan.mjs`, `browser-count.mjs` and `browser-receive.mjs`. They cover scanning through a fake camera and by typing, linking unknown codes, labels, and taking a count or a delivery through to posting. They also cover saving offline, and what happens when the server refuses a list or the connection drops. |
 | Onboarding and offline sync | `tests/browser-smoke.mjs`: temporary password → personal password → dashboard (no authenticator step), and an offline site check that syncs. Also checks a mismatched new password is stopped before anything is sent, password fields clear after a submit, and the show-password button |
 | Sign-in input rules | `tests/auth-input.test.ts`: emails trimmed and lower-cased, new passwords 12+ characters and at most 72 bytes, auth errors shown in fixed wording that doesn't reveal whether an account exists |
 
@@ -25,6 +31,12 @@ The Worker API tests cover:
 - **Site checks:** site-scoped sync.
 - **Exports:** the GPS permission is required, CSV formula injection is blocked, and exports are audited.
 - **Retention:** expiry dates are correct.
+- **Activity log:** every write records an entry with its details, and the activity endpoint filters correctly and shows each role only what it may see.
+- **Codes and labels:** barcodes and location codes have one owner per code, a barcode can be linked to an item, and label printing is logged.
+- **Count and receive:**
+  - batch posting, with retries applied once and refusals that post nothing;
+  - receiving against a purchase order;
+  - supplier notes kept for purchasing staff.
 
 The browser walkthrough covers:
 - the request walkthrough;
@@ -36,7 +48,7 @@ The browser walkthrough covers:
 - sign-out cleanup;
 - fonts and brand assets working offline.
 
-Both browser suites run under the production Content-Security-Policy. The demo server applies `public/_headers`, and any CSP violation fails the test.
+Every browser suite runs under the production Content-Security-Policy, because the demo server applies `public/_headers`. The walkthrough, device, scan and activity suites also fail on any CSP violation.
 
 The device suite checks, on every size:
 - no sideways scrolling;
@@ -47,18 +59,22 @@ The device suite checks, on every size:
 - no CSP violations;
 - role-filtered navigation.
 
-## Changes in this pass that need deploying with care
+## Changes that need deploying with care
 
 1. **Database migration `supabase/migrations/202612010001_open_request_expiry.sql`.** Open (pending or approved) requests now expire one year after submission. Before this, they never expired and kept the requester's name and phone indefinitely. **Applied to the production database on 21 December 2026**, after Guardium confirmed the one-year period for open requests. Fresh installs get it from `initial-setup.sql`. Once `RETENTION_ENABLED=true`, this also deletes **approved but never-issued** requests after a year, and with them the record of what that employee is still owed. These appear in Reports → Records near expiry 30 days beforehand, where a hold can keep them.
 2. **`public/_headers`:** Content-Security-Policy, framing protection, HSTS and related headers for the static app.
    - `connect-src` names the production Supabase project, `https://iyoeqtiuunvimoxidkuu.supabase.co`. A staging deployment that uses a different Supabase project must change that origin, or sign-in will be blocked.
    - After deploying, check the response headers on `https://staff.guardiumsecurity.com/` and `/request`.
+   - Since Release 1, `script-src` includes `'wasm-unsafe-eval'`. The barcode scanner's WebAssembly can't start without it.
 3. **API additions and rules in `src/worker.ts`** (no existing contract changed):
    - security headers on every `/api/*` response;
    - `GET /api/staff/holdings`, which needs inventory or issue access;
    - approval refuses an employee whose end date has passed (HTTP 409).
-4. **Service worker cache `guardium-shell-v2`.** Installed devices replace the old shell on their next online visit.
-5. **Authenticator app (MFA) removed (December 2026).** Staff sign in with email and password only, and a reset link goes straight to the new-password form. The service worker cache is now `guardium-shell-v3`, so installed devices drop the old sign-in screens. Order:
+4. **Service worker cache.** `public/sw.js` names the offline cache. It is now `guardium-shell-v7` (Release 3).
+   - A release that changes screens or routes bumps it, together with the name in `tests/browser-walkthrough.mjs`. Otherwise phones opened offline keep the old app.
+   - Installed devices replace the old shell on their next online visit.
+   - After a scanning release, each counting or receiving phone needs one visit with signal: open the app, close it fully, reopen it and open Scan once. This stores the scanner for offline use.
+5. **Authenticator app (MFA) removed (December 2026).** Staff sign in with email and password only, and a reset link goes straight to the new-password form. That release moved the service worker cache to `guardium-shell-v3`, so installed devices dropped the old sign-in screens. **Done in production on 21 December 2026:** deployed, then authenticators removed. The order was:
    1. Deploy the build.
    2. Run `scripts/remove-authenticators.ps1`: a dry run first (counts only), then again typing REMOVE. Supabase refuses a reset-link password change for an account that still has an authenticator. Running this before the deploy would send staff on the old build to "Set up authenticator".
    3. Optionally disable TOTP enrollment in Supabase Auth → Multi-Factor. Turning MFA back on later means every staff member enrolls again.
@@ -96,7 +112,7 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 - [ ] Submit a genuine Turnstile request on `/request`. Confirm the rate limit returns 429 after 8 requests in a minute.
 - [ ] Issue the same SKU from two devices at the same moment. Exactly one succeeds and stock never goes negative. PGlite is a single session, so real row-lock contention can only be tested on real Postgres.
 - [ ] Confirm the security headers are present and that browser devtools show no CSP violations during sign-in, Turnstile and label printing.
-- [ ] Install the PWA on a target Android phone and an iPhone. Check the icon, offline reload, a site check saved offline and synced later, and photo label scanning.
+- [ ] Install the PWA on a target Android phone and an iPhone. Check the icon, offline reload, a site check saved offline and synced later, and barcode and QR scanning, both with the live camera and with Take a photo.
 - [ ] Restore a backup to an isolated database, re-apply retention, then set `RETENTION_ENABLED=true` (as described in `SETUP.md`).
 - [ ] Pilot with an inventory manager and a field supervisor before introducing real employee data.
 
@@ -107,4 +123,4 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 | Read-access audit | Writes and exports are audited; viewing personal data is not |
 | Approvers adding employees | An approve-only manager can't add an employee who is missing from People (needs the people permission) |
 | Serialized assets for issue-only staff | Asset records need the inventory permission, so issue-only staff can't issue serialized items |
-| Shared phones | Unsynced site checks, which may include GPS, stay on the device after sign-out until they sync. Everything else is cleared. |
+| Shared phones | Some data stays on the device after sign-out:<br>• unsynced site checks, which may include GPS, until they sync;<br>• an unposted count or delivery, until that staff member signs in again and posts or discards it.<br>The sign-out warning names each one, and a saved count or delivery opens only for the account that saved it. Everything else is cleared. |
