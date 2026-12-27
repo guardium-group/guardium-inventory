@@ -46,7 +46,7 @@ class JobLoad extends Component<{name:string;title:string;children:ReactNode},{e
   // A failed module download isn't retried by import() itself, so Try again reloads the app.
   return <div>
    <PageHeader title={title} actions={<button type="button" className={buttonClass('outline')} onClick={()=>navigate('scan')}><Icon name="left"/>Back</button>}/>
-   <Alert tone="error" live>{navigator.onLine?"Couldn't load "+name+'. Check your signal and try again.':name+' needs one visit with signal before it works offline.'}
+   <Alert tone="error" live><span>{navigator.onLine?"Couldn't load "+name+'. Check your signal and try again.':name+' needs one visit with signal before it works offline.'}</span>
     <div className="mt-2"><button type="button" className={buttonClass('outline','sm','min-h-11')} onClick={()=>location.reload()}>Try again</button></div>
    </Alert>
   </div>
