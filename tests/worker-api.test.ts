@@ -1101,13 +1101,14 @@ describe('employee job position and start date',()=>{
   // An app opened before the deploy sends the employee without the new fields.
   expect((await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,group:'Mobile guards'}}})).status).toBe(200)
   expect((await employee('T8801')).data).toMatchObject({group:'Mobile guards',position:'static',started:'2026-01-05'})
-  expect((await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,position:'dispatcher',started:null}}})).status).toBe(200)
+  expect((await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,group:'Mobile guards',position:'dispatcher',started:null}}})).status).toBe(200)
   const after=(await employee('T8801')).data
   expect(after.position).toBe('dispatcher')
   expect(after).not.toHaveProperty('started')
   // Activity logs the field names only, never the values.
   const logs=await saves(id)
-  expect(logs.flatMap(l=>l.details.changes.map((c:{field:string})=>c.field))).toEqual(expect.arrayContaining(['position','started']))
+  // The add lists every field; the older copy's save changed only the group; clearing the date and changing the position logs both.
+  expect(logs.map(l=>l.details.changes.map((c:{field:string})=>c.field))).toEqual([['name','phone','number','group','ended','position','started'],['group'],['position','started']])
   for(const l of logs)for(const c of l.details.changes)expect(Object.keys(c)).toEqual(['field'])
  })
  test('a job position outside the three, and a start date after the end date, are refused and write nothing',async()=>{
@@ -1117,6 +1118,16 @@ describe('employee job position and start date',()=>{
   expect(late.status).toBe(400)
   expect(late.body.error).toBe('The employment start date must be on or before the end date.')
   expect(await employee('T8802')).toBeUndefined()
+ })
+ test('an older copy of the app sending an end date before the kept start date is refused, and the record is unchanged',async()=>{
+  const base={name:'Riley Kept',phone:'',number:'T8803',group:'',ended:null}
+  expect((await api('staff/records/employee',{as:S.manager,body:{data:{...base,position:'mobile',started:'2026-06-01'}}})).status).toBe(200)
+  const {id,data}=await employee('T8803')
+  const res=await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,ended:'2026-05-01'}}})
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('The employment start date must be on or before the end date.')
+  expect((await employee('T8803')).data).toEqual(data)
+  expect(await saves(id)).toHaveLength(1)
  })
 })
 

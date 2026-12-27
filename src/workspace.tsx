@@ -44,7 +44,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
  if(blocked)return <Shell active={section.id} title={section.label} counts={{}} onSignOut={onSignOut}>
   <PageHeader title={section.label}/>
   {status==='error'?<Alert tone="error" live title="Couldn’t load inventory data." action={<button type="button" className={buttonClass('outline','sm')} onClick={()=>void refresh()}><Icon name="refresh"/>Retry</button>}>Check your connection and try again. Nothing shown here is up to date until it loads.</Alert>
-  :<Alert tone="offline" live title="You’re offline and this device has no inventory data yet.">{can(staff,'check','sites')?<>Site checks still work offline. <a className="font-bold underline underline-offset-4" href="#/sites">Open Sites</a></>:'Reconnect to load requests, stock and people.'}</Alert>}
+  :<Alert tone="offline" live title="You’re offline and this device has no inventory data yet.">{can(staff,'check','sites')?<>Site checks still work offline. <a className="font-bold underline underline-offset-4" href="#/sites">Open Sites</a></>:'Reconnect to load requests, stock and employees.'}</Alert>}
  </Shell>
  return <Shell active={section.id} title={section.label} counts={{requests:pending}} onSignOut={onSignOut}>
   {section.id==='overview'&&<Overview/>}
