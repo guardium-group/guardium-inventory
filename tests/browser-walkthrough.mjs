@@ -275,6 +275,8 @@ try{
  await edialog.getByLabel('Employment start date',{exact:true}).fill('2026-12-01')
  await edialog.getByRole('button',{name:'Add employee'}).click()
  await ep.getByText('Added Riley Walk.').waitFor()
+ // The form closes after the records reload; opening the details before that lets the late close shut them.
+ await edialog.waitFor({state:'detached'})
  await ep.getByRole('button',{name:/Riley Walk/}).first().click()
  const details=ep.getByRole('dialog',{name:/Riley Walk/})
  await details.waitFor()
