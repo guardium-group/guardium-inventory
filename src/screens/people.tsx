@@ -48,7 +48,7 @@ export function People({params}:{params:URLSearchParams}){
     </div>
    </div>
    <div className="flex flex-col gap-2 border-b border-line p-3 sm:flex-row">
-    <SearchInput className="min-w-0 flex-1 sm:max-w-[340px]" label="Search people" placeholder="Search name, number, group" value={q} onChange={v=>set({q:v||undefined})}/>
+    <SearchInput className="min-w-0 flex-1 sm:max-w-[340px]" label="Search employees" placeholder="Search name, number, group" value={q} onChange={v=>set({q:v||undefined})}/>
     <div className="grid grid-cols-2 gap-2 sm:flex">
      <FilterSelect label="Group" value={groupFilter} onChange={v=>set({group:v||undefined})} options={[{value:'',label:'All groups'},...groups.map(g=>({value:g,label:g}))]}/>
      <FilterSelect label="Status" value={state} onChange={v=>set({state:v==='active'?undefined:v})} options={[{value:'active',label:'Active'},{value:'ended',label:'Ended'},{value:'all',label:'All statuses'}]}/>
@@ -56,7 +56,7 @@ export function People({params}:{params:URLSearchParams}){
    </div>
    {status==='loading'?<SkeletonRows/>:shown.length===0?<EmptyState icon="users" title={people.length?'No one matches these filters':'No employees yet'}>{people.length?undefined:'Add employees here or import the UNIFORM workbook from Reports.'}</EmptyState>:<>
    <table className="hidden w-full md:table">
-    <thead><tr className="border-b border-line bg-paper/70 text-[12px] font-semibold text-muted"><th className="h-10 px-4">Person</th><th className="px-3">Group</th><th className="px-3">Status</th><th className="px-3 text-right">Units held</th><th className="px-3 text-right">Awaiting handover</th><th className="px-3">Last activity</th></tr></thead>
+    <thead><tr className="border-b border-line bg-paper/70 text-[12px] font-semibold text-muted"><th className="h-10 px-4">Employee</th><th className="px-3">Group</th><th className="px-3">Status</th><th className="px-3 text-right">Units held</th><th className="px-3 text-right">Awaiting handover</th><th className="px-3">Last activity</th></tr></thead>
     <tbody>{shown.map(({employee:e,ledger})=>{const held=units(ledger),warn=!!e.data.ended&&held>0;return <tr key={e.id} className={cn('border-b border-line last:border-0 hover:bg-paper/50',e.id===openId&&'bg-paper/70')}>
      <td className="px-4 py-2"><button type="button" onClick={()=>set({id:e.id,edit:null})} className="flex items-center gap-2.5 text-left"><Avatar name={e.data.name}/><span><span className="block text-[14px] font-semibold underline-offset-4 hover:underline">{e.data.name}</span>{e.data.number&&<span className="font-mono text-[11.5px] text-muted">#{e.data.number}</span>}{positionLabel(e.data.position)&&<span className="text-[11.5px] text-muted">{e.data.number?' · ':''}{positionLabel(e.data.position)}</span>}</span></button></td>
      <td className="px-3 text-[14px]">{e.data.group||'—'}</td>
