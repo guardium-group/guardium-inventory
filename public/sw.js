@@ -24,7 +24,7 @@ self.addEventListener('fetch', event => {
   } else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/brand/')) {
     // Hashed bundles never change, so cache-first is safe. Store anything fetched later (lazy chunks, other font subsets).
     event.respondWith(caches.match(event.request).then(hit => hit || fetch(event.request).then(response => {
-      if (response.ok) { const copy = response.clone(); event.waitUntil(caches.open(cacheName).then(cache => cache.put(event.request, copy))) }
+      if (response.ok && !(response.headers.get('content-type') || '').includes('text/html')) { const copy = response.clone(); event.waitUntil(caches.open(cacheName).then(cache => cache.put(event.request, copy))) }
       return response
     })))
   }

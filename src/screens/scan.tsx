@@ -24,8 +24,8 @@ const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 /** Count and Receive download on first use. A failed download is tagged, so the boundary below handles only that. */
 class LoadFailed extends Error {}
 const loadCount=()=>import('./count'),loadReceive=()=>import('./receive')
-const Count=lazy(()=>loadCount().then(m=>({default:m.Count}),e=>{throw new LoadFailed(String(e))}))
-const Receive=lazy(()=>loadReceive().then(m=>({default:m.Receive}),e=>{throw new LoadFailed(String(e))}))
+const Count=lazy(()=>loadCount().then(m=>({default:m.Count}),e=>{throw new LoadFailed(String(e),{cause:e})}))
+const Receive=lazy(()=>loadReceive().then(m=>({default:m.Receive}),e=>{throw new LoadFailed(String(e),{cause:e})}))
 const jobs={count:{name:'Count',title:'Count a location',Screen:Count},receive:{name:'Receive',title:'Receive a delivery',Screen:Receive}}
 
 /** `job=count` and `job=receive` render only their own screen: two camera streams at once fail on iPhones. */
@@ -153,11 +153,6 @@ function ScanHome({params}:{params:URLSearchParams}){
 function JobBar(){
  const {staff}=useWorkspace()
  const count=can(staff,'inventory'),receive=can(staff,'inventory','purchasing')
- // Start downloading the screens this person can open. The service worker stores them, so Count and Receive open offline later.
- useEffect(()=>{
-  if(count)void loadCount().catch(()=>{})
-  if(receive)void loadReceive().catch(()=>{})
- },[count,receive])
  if(!count&&!receive)return null
  return <div className="mb-4 flex flex-wrap gap-2">
   {count&&<button type="button" className={buttonClass('outline','md','min-h-11')} onClick={()=>navigate('scan',{job:'count'})}><Icon name="package"/>Count</button>}
