@@ -62,6 +62,29 @@ The device suite checks, on every size:
    1. Deploy the build.
    2. Run `scripts/remove-authenticators.ps1`: a dry run first (counts only), then again typing REMOVE. Supabase refuses a reset-link password change for an account that still has an authenticator. Running this before the deploy would send staff on the old build to "Set up authenticator".
    3. Optionally disable TOTP enrollment in Supabase Auth → Multi-Factor. Turning MFA back on later means every staff member enrolls again.
+6. **Activity log (Release 0, December 2026): apply migration `supabase/migrations/202612220001_audit_details.sql` before deploying.** It adds `inventory.audit.details` and `inventory.staff.name`, and three indexes on the audit table.
+   - **Why the order matters:** from Release 0 on, every save writes `audit.details` and the Movements list reads `staff.name`. Code deployed without the migration makes every save and the Movements list fail until it's applied. Applying it fixes that straight away; no rollback is needed.
+   - **Applied to the production database on 23 December 2026**, before Release 0 was deployed. Fresh installs get it from `initial-setup.sql`.
+   - For any other database (staging, or a restore from an older backup):
+     1. Run the check query below first. The migration isn't written to be rerun: on a database that already has it, it stops at `column "details" of relation "audit" already exists`.
+     2. Apply the migration at a quiet time; the index builds briefly block writes.
+     3. In the same SQL session, name the superadmin accounts: `update inventory.staff set name = '<name>' where email = '<email>';`. Settings → Accounts can't change superadmin accounts, by design. Until one has a name, Activity shows the email and History shows "by a staff member".
+     4. Deploy with `npm run deploy`, then check one item edit in Activity.
+   - **The check query** returns 6 rows when the migration is fully applied: 2 columns, 3 indexes and 1 name check. Fewer rows means it's partly applied. Don't use `information_schema` for this check: it lists only objects the current role has privileges on, and in production it showed 0 rows although the migration was applied.
+
+     ```sql
+     select current_database() as db, 'column' as what, c.relname||'.'||a.attname as name, format_type(a.atttypid,a.atttypmod) as detail
+       from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='inventory' and not a.attisdropped
+        and ((c.relname='audit' and a.attname='details') or (c.relname='staff' and a.attname='name'))
+     union all
+     select current_database(), 'index', c.relname, null
+       from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='inventory' and c.relkind='i' and c.relname in ('audit_created_at','audit_actor_id','audit_record_id')
+     union all
+     select current_database(), 'check', conname, pg_get_constraintdef(oid)
+       from pg_constraint where conrelid='inventory.staff'::regclass and contype='c' and pg_get_constraintdef(oid) ilike '%name%';
+     ```
 
 ## Still to verify on staging, with real services and synthetic data
 
