@@ -448,6 +448,7 @@ try{
    await sheet(page).getByLabel('Category').selectOption('uniform')
    await sheet(page).getByRole('button',{name:'Add item'}).click()
    await page.getByText('Saved. "'+'LONG-'.repeat(12)+'END" is too long to print as a barcode, so its labels will show the QR code and text only.').waitFor()
+   await sheet(page).waitFor({state:'detached'})
    assert.equal(await page.getByText(/^Added Long one/).count(),0,'one toast, not two')
    console.log('✓ too-long warning replaces the plain toast')
    // A SKU with a character Code 128 can't carry saves, says so, and still prints a QR-and-text label.
@@ -456,6 +457,7 @@ try{
    await sheet(page).getByRole('button',{name:'Save changes'}).click()
    await page.getByText('Saved. "SHIRT–M" has characters a barcode can\'t print, so its labels will show the QR code and text only.').waitFor()
    assert.equal(demo.state.records.find(r=>r.id===ids.sku['UNI-LSS-L']).data.sku,'SHIRT–M')
+   await sheet(page).waitFor({state:'detached'})
    await page.goto(demo.url+'/#/catalogue?id='+ids.sku['UNI-LSS-L'])
    await sheet(page).getByRole('button',{name:'Print label'}).click()
    const pd=page.getByRole('dialog',{name:'Print label'})

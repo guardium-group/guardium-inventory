@@ -304,10 +304,12 @@ try{
  {
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'ean13',value:'4006381333931'}]))
   try{
-   const {context,page}=await open(browser,'/#/scan?job=count')
+   // The camera starts only once Bin 4 is chosen. A barcode read before that is refused ("Scan the location label first.") and, still in view, never reads again.
+   const {context,page}=await open(browser,'/#/scan?job=count',{},c=>c.addInitScript(()=>{const md=navigator.mediaDevices,real=md.getUserMedia.bind(md);md.getUserMedia=async q=>{while(!window.cameraOn)await new Promise(r=>setTimeout(r,50));return real(q)}}))
    await code(page,'B-04')
    await page.getByRole('heading',{name:'Counting Bin 4 · B-04',level:1}).waitFor()
    await page.getByText(/^2 awaiting inspection are recorded here/).waitFor()
+   await page.evaluate(()=>{window.cameraOn=true})
    const line=page.getByRole('button',{name:/^Count for .*UNI-LSS-M: 1$/})
    await line.waitFor({timeout:20000})
    await page.waitForTimeout(2000)
