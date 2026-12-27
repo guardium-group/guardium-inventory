@@ -123,6 +123,6 @@ These can't be tested locally. They need the real Supabase project, Cloudflare a
 | Decision | Current behaviour |
 |---|---|
 | Read-access audit | Writes and exports are audited; viewing personal data is not |
-| Approvers adding employees | An approve-only manager can't add an employee who is missing from People (needs the people permission) |
+| Approvers adding employees | An approve-only manager can't add an employee who is missing from Employees (needs the people permission) |
 | Serialized assets for issue-only staff | Asset records need the inventory permission, so issue-only staff can't issue serialized items |
 | Shared phones | Some data stays on the device after sign-out:<br>• unsynced site checks, which may include GPS, until they sync;<br>• an unposted count or delivery, until that staff member signs in again and posts or discards it.<br>The sign-out warning names each one, and a saved count or delivery opens only for the account that saved it. Everything else is cleared. |
