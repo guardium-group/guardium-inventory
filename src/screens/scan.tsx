@@ -21,7 +21,7 @@ import {PrintLabels} from '../components/print-labels'
 
 const open=(code:string,format?:string)=>replaceParams('scan',{code,format})
 
-/** Count and Receive download on first use. A failed download is tagged, so the boundary below handles only that. */
+/** Count and Receive load on first use; the service worker stores them when it installs (see precacheScreens in vite.config.ts). A failed download is tagged, so the boundary below handles only that. */
 class LoadFailed extends Error {}
 const loadCount=()=>import('./count'),loadReceive=()=>import('./receive')
 const Count=lazy(()=>loadCount().then(m=>({default:m.Count}),e=>{throw new LoadFailed(String(e),{cause:e})}))

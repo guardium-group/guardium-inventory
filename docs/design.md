@@ -48,7 +48,7 @@ The token names match the website.
 - Detail views open in `Sheet`: an inset right-hand panel on desktop, full screen on phones.
 - Tables collapse to two-line rows below 768px, and nothing ever scrolls sideways.
 
-**Offline:** `public/sw.js` precaches the Latin font files, `/brand/*` and the icons. Don't lazy-load routes or add webfonts outside this setup.
+**Offline:** `public/sw.js` precaches the Latin font files, `/brand/*` and the icons. Count and Receive load on demand, and `precacheScreens()` in `vite.config.ts` lists them in `index.html` so the worker stores them when it installs. Any new screen that loads on demand must be added there, or it won't open offline. Don't add webfonts outside this setup.
 
 ## Building blocks (`src/components`)
 
