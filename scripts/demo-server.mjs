@@ -94,7 +94,7 @@ const schemas = {
   manufacturer: (b) => ({ name: v.short(b.name, 'name') }),
   location: (b) => ({ name: v.short(b.name, 'name'), type: v.oneOf(b.type, 'type', ['room', 'shelf', 'bin']), ...(b.code !== undefined && { code: typeof b.code === 'string' && b.code.length <= 40 ? b.code : bad('code', 'Invalid string: at most 40 characters') }) }),
   reason: (b) => ({ name: v.short(b.name, 'name') }),
-  employee: (b) => ({ name: v.short(b.name, 'name'), phone: v.blank(b.phone, 'phone'), number: v.blank(b.number, 'number'), group: v.blank(b.group, 'group'), ended: v.date(b.ended, 'ended') }),
+  employee: (b) => ({ name: v.short(b.name, 'name'), phone: v.blank(b.phone, 'phone'), number: v.blank(b.number, 'number'), group: v.blank(b.group, 'group'), ended: v.date(b.ended, 'ended'), ...(b.position !== undefined && { position: v.oneOf(b.position, 'position', ['mobile', 'static', 'dispatcher']) }), ...(b.started !== undefined && { started: v.date(b.started, 'started') }) }),
   site: (b) => ({ name: v.short(b.name, 'name'), checklist: v.arr(b.checklist, 'checklist', 1, 100).map((x, i) => v.short(x, `checklist.${i}`)) }),
   supplier: (b) => ({ name: v.short(b.name, 'name'), email: v.blank(b.email, 'email'), phone: v.blank(b.phone, 'phone'), notes: v.blank(b.notes, 'notes') }),
   order: (b) => ({ supplier: v.uuid(b.supplier, 'supplier'), lines: v.arr(b.lines, 'lines', 1, 50).map((l, i) => line(l, `lines.${i}`)) }),
@@ -322,6 +322,14 @@ export async function startDemoServer({ port = 0, root = 'dist/client', role = '
       const bc = barcodes ?? old?.barcodes, cd = code ?? old?.code
       if (kind === 'item' && bc?.length) out.barcodes = bc
       if (kind === 'location' && cd) out.code = cd
+      if (kind === 'employee') {
+        // Left out keeps what's stored: a copy of the app opened before these fields existed sends employees without them. started:null clears the date.
+        const position = data.position ?? old?.position, started = data.started === undefined ? old?.started : data.started
+        delete out.position; delete out.started
+        if (position) out.position = position
+        if (started) out.started = started
+        if (out.started && out.ended && out.started > out.ended) throw new Fault('The employment start date must be on or before the end date.')
+      }
       return out
     }
     let previous = null, saved = null

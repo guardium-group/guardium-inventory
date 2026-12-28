@@ -20,6 +20,7 @@ import {StatusBadge} from './components/ui/badge'
 import {Icon} from './components/icons'
 import {BarcodeField} from './components/barcode-field'
 import {orderFigures,type OrderData} from './lib/orders'
+import {positions} from './lib/employees'
 import {formatDateTime,shortId,type Movement as MovementRow} from './lib/inventory'
 import {PrintLabels} from './components/print-labels'
 import {sections} from './app/nav'
@@ -43,7 +44,7 @@ function Routed({onSignOut}:{onSignOut:()=>void}){
  if(blocked)return <Shell active={section.id} title={section.label} counts={{}} onSignOut={onSignOut}>
   <PageHeader title={section.label}/>
   {status==='error'?<Alert tone="error" live title="Couldn’t load inventory data." action={<button type="button" className={buttonClass('outline','sm')} onClick={()=>void refresh()}><Icon name="refresh"/>Retry</button>}>Check your connection and try again. Nothing shown here is up to date until it loads.</Alert>
-  :<Alert tone="offline" live title="You’re offline and this device has no inventory data yet.">{can(staff,'check','sites')?<>Site checks still work offline. <a className="font-bold underline underline-offset-4" href="#/sites">Open Sites</a></>:'Reconnect to load requests, stock and people.'}</Alert>}
+  :<Alert tone="offline" live title="You’re offline and this device has no inventory data yet.">{can(staff,'check','sites')?<>Site checks still work offline. <a className="font-bold underline underline-offset-4" href="#/sites">Open Sites</a></>:'Reconnect to load requests, stock and employees.'}</Alert>}
  </Shell>
  return <Shell active={section.id} title={section.label} counts={{requests:pending}} onSignOut={onSignOut}>
   {section.id==='overview'&&<Overview/>}
@@ -92,8 +93,8 @@ function Reports(){
 }
 
 type Kind='item'|'location'|'manufacturer'|'reason'|'employee'|'site'|'supplier'|'asset'
-export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type','code'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','group','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
-const captions:Record<string,string>={name:'Name',sku:'SKU',number:'Employee number',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',code:'Location code',email:'Email',notes:'Notes',group:'Group'}
+export const editorFields:Record<Kind,string[]>={item:['name','sku','size','manufacturer','category','threshold','requestable','serialized'],location:['name','type','code'],manufacturer:['name'],reason:['name'],employee:['name','phone','number','position','group','started','ended'],site:['name','checklist'],supplier:['name','email','phone','notes'],asset:['tag','item','serial']}
+const captions:Record<string,string>={name:'Name',sku:'SKU',number:'TrackTik employee number',position:'Job position',started:'Employment start date',ended:'Employment end date',phone:'Phone',serial:'Serial number',item:'SKU',requestable:'Available on request form',serialized:'Track individual assets',checklist:'Checklist, one item per line',threshold:'Low stock threshold',tag:'Asset tag',size:'Size',manufacturer:'Manufacturer',category:'Category',type:'Type',code:'Location code',email:'Email',notes:'Notes',group:'Group'}
 const titles:Record<Kind,string>={item:'Catalogue',location:'Stock locations',manufacturer:'Manufacturers',reason:'Return reasons',employee:'Employees',site:'Sites and checklists',supplier:'Suppliers',asset:'Serialized assets'}
 
 /** Add/edit form for one record type. Posts the same payload as before to records/<kind>. */
@@ -108,7 +109,7 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
   const values=new FormData(form),next:Record<string,unknown>={}
   for(const k of editorFields[kind]){
    const v=String(values.get(k)||'').trim()
-   next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'?v||null:v
+   next[k]=k==='code'?v.toUpperCase():k==='checklist'?v.split('\n').map(x=>x.trim()).filter(Boolean):k==='threshold'?Number(v):['requestable','serialized'].includes(k)?values.has(k):k==='ended'||k==='started'?v||null:k==='position'?v||undefined:v
   }
   if(kind==='item'){try{const b=JSON.parse(String(values.get('barcodes')||'[]'));next.barcodes=Array.isArray(b)?b:[]}catch{next.barcodes=[]}}
   const long=String(kind==='item'?next.sku:kind==='location'?next.code:kind==='asset'?next.tag:''),problem=long?await import('./lib/labels').then(m=>{try{return m.barsProblem(long)}catch{return null}},()=>null):null
@@ -120,7 +121,7 @@ export function EditorForm({kind,rows,api,save,editing,onDone,submitLabel}:Workf
   if(check)return <label key={k} className="my-2 flex min-h-11 items-center gap-2.5 text-[14px] font-semibold"><input type="checkbox" name={k} defaultChecked={data[k]===true}/>{captions[k]}</label>
   if(k==='code')return <Field key={k} label={captions[k]}><Input name="code" required={!editing} pattern="[A-Za-z0-9\-]{1,20}" maxLength={20} autoCapitalize="characters" defaultValue={data.code||''} onInput={e=>{e.currentTarget.value=e.currentTarget.value.toUpperCase()}}/>{editing&&<span className="mt-1 block text-[12.5px] font-normal text-muted">Asked for when you print a label. Letters, numbers and dashes, up to 20.</span>}</Field>
   return <Fragment key={k}>{k==='threshold'&&kind==='item'&&<BarcodeField defaultValue={Array.isArray(data.barcodes)?data.barcodes:[]}/>}<Field label={captions[k]||k}>
-   {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item').filter(i=>i.data.serialized)}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'?'date':k==='threshold'?'number':k==='email'?'email':k==='phone'?'tel':'text'} min={k==='threshold'?0:undefined} defaultValue={data[k]??(k==='threshold'?0:'')}/>}
+   {k==='checklist'?<textarea name={k} required rows={4} defaultValue={data[k]?.join('\n')}/>:k==='position'?<select name="position" defaultValue={data.position||''} required={!editing||!!data.position}><option value="">Select</option>{positions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>:k==='manufacturer'||k==='item'||k==='category'||k==='type'?<select name={k} defaultValue={data[k]||''} required={k!=='manufacturer'}>{k==='item'?<Options rows={group(rows,'item').filter(i=>i.data.serialized)}/>:<><option value="">Select</option>{(k==='manufacturer'?group(rows,'manufacturer').map(r=>r.data.name):k==='category'?['uniform','office','it','site']:['room','shelf','bin']).map(v=><option key={v}>{v}</option>)}</>}</select>:<Input name={k} required={['name','sku','tag'].includes(k)} type={k==='ended'||k==='started'?'date':k==='threshold'?'number':k==='email'?'email':k==='phone'?'tel':'text'} min={k==='threshold'?0:undefined} defaultValue={data[k]??(k==='threshold'?0:'')}/>}
   </Field></Fragment>})}</div>
   <div className="mt-3 flex flex-wrap gap-2"><button disabled={saving} className={buttonClass('primary')}>{submitLabel||(editing?'Save changes':'Add '+(kind==='item'?'item':kind))}</button>{onDone&&<button type="button" className={buttonClass('outline')} onClick={onDone}>Cancel</button>}</div>
  </form>

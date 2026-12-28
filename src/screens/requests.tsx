@@ -86,7 +86,7 @@ function RequestSheet({request,handover,onMode,onClose}:{request:RecordRow;hando
   {st==='issued'&&<div className="px-5 pt-4"><Alert tone="success">Fully issued{request.closed_at?' on '+formatDate(request.closed_at):''}.</Alert></div>}
   <SheetSection label="Requester"><KeyValue rows={[['Phone',request.data.phone?<a className="underline-offset-4 hover:underline" href={'tel:'+request.data.phone}>{request.data.phone}</a>:'Not given'],['Signed as','“'+request.data.signature+'”'],['Submitted',formatDateTime(request.created_at)]]}/></SheetSection>
   {st==='pending'?<SheetSection label="Employee match" aside={can(staff,'approve')?'Confirm before approving':undefined}>
-   {matches.length===0&&<p className="mb-2 text-[13.5px] text-muted">No employee record matches this name or phone. Choose the employee, or add them in People first.</p>}
+   {matches.length===0&&<p className="mb-2 text-[13.5px] text-muted">No employee record matches this name or phone. Choose the employee, or add them in Employees first.</p>}
    <fieldset className="m-0 space-y-1.5 border-0 p-0" disabled={!can(staff,'approve')}><legend className="sr-only">Verified employee</legend>
     {matches.map(m=><label key={m.employee.id} className={cn('flex min-h-14 cursor-pointer items-center gap-3 rounded-lg p-2.5 ring-1 ring-inset',employee===m.employee.id?'bg-paper ring-ink':'ring-line hover:bg-paper/50')}>
      <input type="radio" name="employee-match" checked={employee===m.employee.id} disabled={isEnded(m.employee)} onChange={()=>setEmployee(m.employee.id)}/>

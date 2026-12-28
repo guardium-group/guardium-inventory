@@ -25,7 +25,7 @@ const line=z.object({item:uuid,quantity:qty})
 const schemas={
  item:z.object({name:short,sku:short,size:blank,manufacturer:blank,category:z.enum(['uniform','office','it','site']),threshold:z.number().int().min(0),requestable:z.boolean(),serialized:z.boolean().default(false),barcodes:z.array(z.string().max(250)).max(50).optional()}),
  manufacturer:z.object({name:short}),location:z.object({name:short,type:z.enum(['room','shelf','bin']),code:z.string().max(40).optional()}),reason:z.object({name:short}),
- employee:z.object({name:short,phone:blank,number:blank,group:blank,ended:z.iso.date().nullable()}),
+ employee:z.object({name:short,phone:blank,number:blank,group:blank,ended:z.iso.date().nullable(),position:z.enum(['mobile','static','dispatcher']).optional(),started:z.iso.date().nullable().optional()}),
  site:z.object({name:short,checklist:z.array(short).min(1).max(100)}),
  supplier:z.object({name:short,email:blank,phone:blank,notes:blank}),
  order:z.object({supplier:uuid,lines:z.array(line).min(1).max(50)}),
@@ -224,6 +224,14 @@ app.post('/api/staff/records/:kind',async c=>{
   const bc=barcodes??old?.barcodes,cd=code??old?.code
   if(kind==='item'&&bc?.length)out.barcodes=bc
   if(kind==='location'&&cd)out.code=cd
+  if(kind==='employee'){
+   // Left out keeps what's stored: a copy of the app opened before these fields existed sends employees without them. started:null clears the date.
+   const position=data.position??old?.position,started=data.started===undefined?old?.started:data.started
+   delete out.position;delete out.started
+   if(position)out.position=position
+   if(started)out.started=started
+   if(out.started&&out.ended&&out.started>out.ended)throw new Fault('The employment start date must be on or before the end date.')
+  }
   return out
  }
  const free=(v:string,label:string)=>`${v} is already used by ${label}`

@@ -1090,6 +1090,47 @@ describe('receive batch (Release 3)',()=>{
  })
 })
 
+describe('employee job position and start date',()=>{
+ const saves=(record:string)=>q<{details:any}>('select details from inventory.audit where record=$1 and action=$2 order by id',[record,'employee.save'])
+ const employee=async(number:string)=>(await q<{id:string;data:Record<string,unknown>}>(`select id,data from inventory.records where kind='employee' and data->>'number'=$1`,[number]))[0]
+ test('saved, kept when an older copy of the app leaves them out, and the start date cleared with null',async()=>{
+  const base={name:'Riley Position',phone:'',number:'T8801',group:'Static guards',ended:null}
+  expect((await api('staff/records/employee',{as:S.manager,body:{data:{...base,position:'static',started:'2026-01-05'}}})).status).toBe(200)
+  const {id,data}=await employee('T8801')
+  expect(data).toMatchObject({position:'static',started:'2026-01-05'})
+  // An app opened before the deploy sends the employee without the new fields.
+  expect((await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,group:'Mobile guards'}}})).status).toBe(200)
+  expect((await employee('T8801')).data).toMatchObject({group:'Mobile guards',position:'static',started:'2026-01-05'})
+  expect((await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,group:'Mobile guards',position:'dispatcher',started:null}}})).status).toBe(200)
+  const after=(await employee('T8801')).data
+  expect(after.position).toBe('dispatcher')
+  expect(after).not.toHaveProperty('started')
+  // Activity logs the field names only, never the values.
+  const logs=await saves(id)
+  // The add lists every field; the older copy's save changed only the group; clearing the date and changing the position logs both.
+  expect(logs.map(l=>l.details.changes.map((c:{field:string})=>c.field))).toEqual([['name','phone','number','group','ended','position','started'],['group'],['position','started']])
+  for(const l of logs)for(const c of l.details.changes)expect(Object.keys(c)).toEqual(['field'])
+ })
+ test('a job position outside the three, and a start date after the end date, are refused and write nothing',async()=>{
+  const base={name:'Riley Refused',phone:'',number:'T8802',group:'',ended:null}
+  expect((await api('staff/records/employee',{as:S.manager,body:{data:{...base,position:'manager'}}})).status).toBe(400)
+  const late=await api('staff/records/employee',{as:S.manager,body:{data:{...base,position:'mobile',started:'2026-06-01',ended:'2026-05-01'}}})
+  expect(late.status).toBe(400)
+  expect(late.body.error).toBe('The employment start date must be on or before the end date.')
+  expect(await employee('T8802')).toBeUndefined()
+ })
+ test('an older copy of the app sending an end date before the kept start date is refused, and the record is unchanged',async()=>{
+  const base={name:'Riley Kept',phone:'',number:'T8803',group:'',ended:null}
+  expect((await api('staff/records/employee',{as:S.manager,body:{data:{...base,position:'mobile',started:'2026-06-01'}}})).status).toBe(200)
+  const {id,data}=await employee('T8803')
+  const res=await api('staff/records/employee',{as:S.manager,body:{id,data:{...base,ended:'2026-05-01'}}})
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('The employment start date must be on or before the end date.')
+  expect((await employee('T8803')).data).toEqual(data)
+  expect(await saves(id)).toHaveLength(1)
+ })
+})
+
 // L6. This must stay the file's last test: it reads `covered`, which the L2 cases above fill as they run. A focused run (-t) leaves `covered` incomplete and fails it.
 describe('route guard',()=>{
  // Write routes that intentionally write no activity entry. None today; add one here with its reason rather than skipping the check.

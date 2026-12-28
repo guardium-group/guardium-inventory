@@ -12,7 +12,7 @@ export type Section={id:string;label:string;icon:IconName;group:'Work'|'Stock'|'
 export const sections:Section[]=[
  {id:'overview',label:'Overview',icon:'grid',group:'Work',visible:()=>true},
  {id:'requests',label:'Requests',icon:'inbox',group:'Work',visible:s=>can(s,'approve','issue')},
- {id:'people',label:'People',icon:'users',group:'Work',visible:s=>can(s,'people','issue','approve')},
+ {id:'people',label:'Employees',icon:'users',group:'Work',visible:s=>can(s,'people','issue','approve')},
  {id:'catalogue',label:'Catalogue',icon:'package',group:'Stock',visible:canSeeStock},
  {id:'scan',label:'Scan',icon:'scan',group:'Stock',visible:canSeeStock,menu:false},
  {id:'movements',label:'Movements',icon:'swap',group:'Stock',visible:s=>can(s,'inventory','issue','purchasing')},

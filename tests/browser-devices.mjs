@@ -20,7 +20,7 @@ const devices=[
  ['Full HD',1920,1080,false],
 ]
 const screens=[
- ['Overview','#/overview'],['Catalogue','#/catalogue'],['Uniform requests','#/requests'],['People','#/people'],
+ ['Overview','#/overview'],['Catalogue','#/catalogue'],['Uniform requests','#/requests'],['Employees','#/people'],
  ['Movements','#/movements'],['Activity','#/activity'],['Sites','#/sites'],['Purchasing','#/purchasing'],['Import and reports','#/reports'],['Settings','#/settings'],['Scan','#/scan'],
 ]
 const panels=[['request','#/requests?status=pending&id='+ids.request.jordan,/Jordan Avery/],['approved request','#/requests?status=approved&id='+ids.request.lee,/Lee Park/],['item','#/catalogue?id='+ids.sku['UNI-JKT-XL'],/Stormtech/],['person','#/people?id='+ids.emp.jordan,/Jordan Avery/],
@@ -98,8 +98,8 @@ try{
    await drawer.waitFor()
    const box=await drawer.boundingBox()
    check(box&&box.width<=width,`${tag}: drawer wider than screen`)
-   await drawer.getByRole('link',{name:'People',exact:true}).click()
-   await page.getByRole('heading',{name:'People',level:1}).waitFor()
+   await drawer.getByRole('link',{name:'Employees',exact:true}).click()
+   await page.getByRole('heading',{name:'Employees',level:1}).waitFor()
    check(await drawer.count()===0,`${tag}: drawer should close after navigating`)
   }
   // Detail panels fit the viewport and keep their actions on screen.
@@ -259,11 +259,11 @@ try{
  await page.goto(demo.url+'/__demo?role=supervisor');await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
  assert.deepEqual(await nav(),['Overview','Sites','Settings'],'supervisor sees only Overview, Sites and Settings')
  await page.goto(demo.url+'/__demo?role=approver');await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
- assert.deepEqual(await nav(),['Overview','Requests','People','Settings'],'approver nav')
+ assert.deepEqual(await nav(),['Overview','Requests','Employees','Settings'],'approver nav')
  await page.goto(demo.url+'/#/requests?status=pending&id='+ids.request.jordan)
  await page.getByRole('dialog').getByText('Stock levels need inventory, issue, purchasing or sites access.').waitFor()
  await page.goto(demo.url+'/__demo?role=issuer');await page.getByRole('heading',{name:'Overview',level:1}).waitFor()
- assert.deepEqual(await nav(),['Overview','Requests','People','Catalogue','Movements','Settings'],'issuer nav')
+ assert.deepEqual(await nav(),['Overview','Requests','Employees','Catalogue','Movements','Settings'],'issuer nav')
  await context.close()
  console.log('✓ roles: supervisor, approver and issuer see only their sections; approver sees the stock-permission note')
 }finally{
