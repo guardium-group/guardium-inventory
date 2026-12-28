@@ -70,10 +70,12 @@ The device suite checks, on every size:
    - security headers on every `/api/*` response;
    - `GET /api/staff/holdings`, which needs inventory or issue access;
    - approval refuses an employee whose end date has passed (HTTP 409).
-4. **Service worker cache.** `public/sw.js` names the offline cache. It is now `guardium-shell-v7` (Release 3).
-   - A release that changes screens or routes bumps it, together with the name in `tests/browser-walkthrough.mjs`. Otherwise phones opened offline keep the old app.
-   - Installed devices replace the old shell on their next online visit.
-   - After a scanning release, each counting or receiving phone needs one visit with signal: open the app, close it fully, reopen it and open Scan once. This stores the scanner for offline use.
+4. **Service worker cache.** `public/sw.js` names the offline cache. It is now `guardium-shell-v8`.
+   - When a new worker installs, it stores the page and every `/assets/` file the page names. Offline, a phone runs the build its worker installed, so they must be stored together.
+   - The Count and Receive screens load on demand. Their file names change with every build, so `vite.config.ts` lists them in `index.html` as prefetch links, and the worker stores them at install.
+   - A release that changes screens or routes bumps the cache name, together with the name in `tests/browser-walkthrough.mjs`. Otherwise phones opened offline keep the old app.
+   - Installed devices replace the old shell on their next online visit, once every window of the app has been closed.
+   - After a release that bumps the cache, each phone that scans needs one visit with signal: open the app, close it fully, reopen it and open Scan once. This stores the camera's scanner engine, which is stored only when Scan first uses it.
 5. **Authenticator app (MFA) removed (December 2026).** Staff sign in with email and password only, and a reset link goes straight to the new-password form. That release moved the service worker cache to `guardium-shell-v3`, so installed devices dropped the old sign-in screens. **Done in production on 21 December 2026:** deployed, then authenticators removed. The order was:
    1. Deploy the build.
    2. Run `scripts/remove-authenticators.ps1`: a dry run first (counts only), then again typing REMOVE. Supabase refuses a reset-link password change for an account that still has an authenticator. Running this before the deploy would send staff on the old build to "Set up authenticator".

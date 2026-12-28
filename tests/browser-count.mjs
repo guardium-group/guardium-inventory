@@ -13,6 +13,11 @@ const dir=await mkdtemp(join(tmpdir(),'count-'))
 /** Whether this phone still holds a staff member's saved count: read straight from IndexedDB, not from the banner, which appears only after its own async read. */
 const draftStored=(page,staffId)=>page.evaluate(id=>new Promise((ok,fail)=>{const r=indexedDB.open('guardium-checks',1);r.onerror=()=>fail(r.error);r.onsuccess=()=>{const db=r.result,g=db.transaction('local').objectStore('local').get('scan-draft:'+id);g.onsuccess=()=>{db.close();ok(g.result!==undefined)};g.onerror=()=>fail(g.error)}}),staffId)
 const block=route=>route.fulfill({contentType:'application/javascript',body:''})
+/** Polls an async page check until it returns true. Don't use page.waitForFunction for async checks: it treats the returned promise as truthy and stops at once. */
+async function until(page,check,arg,timeout=20000){
+ const end=Date.now()+timeout
+ while(!(await page.evaluate(check,arg))){if(Date.now()>end)throw new Error('Timed out waiting for: '+check);await page.waitForTimeout(200)}
+}
 async function open(browser,path='/#/scan',options={},setup,role='issuer'){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,...options})
  await setup?.(context)
@@ -45,6 +50,51 @@ async function bin2Review(page,n){
 const NO_ANSWER="Couldn't reach the server, so this count may or may not have posted. Your list is saved and locked on this phone. Try again when you have signal."
 const BATCH='**/api/staff/movements/batch'
 try{
+ // Count and Receive download on demand, are stored when the app's worker installs, and open offline after a real reload.
+ {
+  const browser=await plain()
+  try{
+   // Scan is never opened: index.html lists the screens, so the worker stores them when it installs.
+   const {context,page}=await open(browser,'/#/overview',{},undefined,'manager')
+   await until(page,()=>!!navigator.serviceWorker.controller)
+   const listed=await page.evaluate(async()=>[...(await (await fetch('/')).text()).matchAll(/<link rel="prefetch" href="([^"]+)"/g)].map(m=>m[1]))
+   assert.ok(listed.some(f=>/^\/assets\/count-[^/]+\.js$/.test(f))&&listed.some(f=>/^\/assets\/receive-[^/]+\.js$/.test(f)),'index.html lists the screens: '+listed.join(', '))
+   await until(page,async files=>{const keys=(await (await caches.open((await caches.keys()).find(k=>k.startsWith('guardium-shell-')))).keys()).map(r=>new URL(r.url).pathname);return files.every(f=>keys.includes(f))},listed)
+   const entry=await page.evaluate(async()=>{const html=await (await fetch('/')).text();const src=html.match(/\/assets\/index-[^"]+\.js/)[0];return (await fetch(src)).text()})
+   assert.ok(!entry.includes('Count posted')&&!entry.includes('Pick the purchase order for this delivery.'),'Count and Receive are not in the entry bundle')
+   // A real offline reload: clear the HTTP cache (Cache Storage stays), leave the page, and load it again through the worker.
+   await context.setOffline(true)
+   const cdp=await context.newCDPSession(page);await cdp.send('Network.clearBrowserCache')
+   await page.goto('about:blank');await page.goto(demo.url+'/#/scan?job=count')
+   await page.getByText('Scan the location label to start',{exact:true}).waitFor()
+   await page.goto('about:blank');await page.goto(demo.url+'/#/scan?job=receive')
+   await page.getByText('Pick the purchase order for this delivery.',{exact:true}).waitFor()
+   console.log('✓ Count and Receive load on demand, are stored when the app installs, and open offline after a real reload')
+   await context.close()
+  }finally{await browser.close()}
+ }
+ // A screen that can't download says why, and Try again reloads. The worker is blocked, so nothing is stored.
+ {
+  const browser=await plain()
+  try{
+   const countFile=/\/assets\/count-[^/]+\.js$/
+   const {context,page}=await open(browser,'/#/overview',{serviceWorkers:'block'},c=>c.route(countFile,r=>r.abort()),'manager')
+   await context.setOffline(true)
+   await page.evaluate(()=>{location.hash='#/scan?job=count'})
+   await page.getByText('Count needs one visit with signal before it works offline.',{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),1)
+   await context.unroute(countFile)
+   await context.setOffline(false)
+   await page.getByRole('button',{name:'Try again',exact:true}).click()
+   await page.getByText('Scan the location label to start',{exact:true}).waitFor()
+   assert.equal(await page.getByText('Count needs one visit with signal before it works offline.',{exact:true}).count(),0,'the message is gone after the reload')
+   await context.close()
+   const blocked=await open(browser,'/#/scan?job=receive',{serviceWorkers:'block'},c=>c.route(/\/assets\/receive-[^/]+\.js$/,r=>r.abort()),'manager')
+   await blocked.page.getByText("Couldn't load Receive. Check your signal and try again.",{exact:true}).waitFor()
+   console.log('✓ a screen that can\'t download says why, and Try again reloads')
+   await blocked.context.close()
+  }finally{await browser.close()}
+ }
  // Only for inventory staff.
  {
   const browser=await plain()
@@ -254,10 +304,12 @@ try{
  {
   const browser=await launchWithCamera(await cameraFile(dir,[{type:'ean13',value:'4006381333931'}]))
   try{
-   const {context,page}=await open(browser,'/#/scan?job=count')
+   // The camera starts only once Bin 4 is chosen. A barcode read before that is refused ("Scan the location label first.") and, still in view, never reads again.
+   const {context,page}=await open(browser,'/#/scan?job=count',{},c=>c.addInitScript(()=>{const md=navigator.mediaDevices,real=md.getUserMedia.bind(md);md.getUserMedia=async q=>{while(!window.cameraOn)await new Promise(r=>setTimeout(r,50));return real(q)}}))
    await code(page,'B-04')
    await page.getByRole('heading',{name:'Counting Bin 4 · B-04',level:1}).waitFor()
    await page.getByText(/^2 awaiting inspection are recorded here/).waitFor()
+   await page.evaluate(()=>{window.cameraOn=true})
    const line=page.getByRole('button',{name:/^Count for .*UNI-LSS-M: 1$/})
    await line.waitFor({timeout:20000})
    await page.waitForTimeout(2000)

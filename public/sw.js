@@ -1,4 +1,4 @@
-const cacheName = 'guardium-shell-v7'
+const cacheName = 'guardium-shell-v8'
 const brandFiles = ['/brand/g-mark.png', '/brand/guardium-wordmark.png', '/brand/signin-photo.webp', '/brand/request-photo.webp']
 const iconFiles = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon-32.png']
 self.addEventListener('install', event => event.waitUntil(caches.open(cacheName).then(async cache => {
@@ -24,7 +24,7 @@ self.addEventListener('fetch', event => {
   } else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/brand/')) {
     // Hashed bundles never change, so cache-first is safe. Store anything fetched later (lazy chunks, other font subsets).
     event.respondWith(caches.match(event.request).then(hit => hit || fetch(event.request).then(response => {
-      if (response.ok) { const copy = response.clone(); event.waitUntil(caches.open(cacheName).then(cache => cache.put(event.request, copy))) }
+      if (response.ok && !(response.headers.get('content-type') || '').includes('text/html')) { const copy = response.clone(); event.waitUntil(caches.open(cacheName).then(cache => cache.put(event.request, copy))) }
       return response
     })))
   }

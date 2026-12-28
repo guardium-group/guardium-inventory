@@ -9,7 +9,7 @@ import {Scanner,type ScanState} from '../components/scanner'
 import {Alert,PageHeader} from '../components/ui/kit'
 import {ConfirmDialog} from '../components/confirm-dialog'
 import {LinkPicker,itemLabel} from '../components/link-barcode'
-import {CameraNotes,LocationSheet,LockedList,SaveWarning,type BannerText} from '../components/scan-list'
+import {CameraNotes,LocationSheet,LockedList,SaveWarning} from '../components/scan-list'
 import {normaliseCode} from '../lib/scan/codes'
 import {feedback,primeAudio} from '../lib/scan/feedback'
 import {formatTime,resolveCode} from '../lib/inventory'
@@ -17,16 +17,6 @@ import {addScan,applyConflicts,canPost,changeOf,confirmZero,isOtherLocation,notS
 import {discardList,listKey,readList,saveList,savedAt} from '../lib/scan/list-store'
 import {clearPending,postList} from '../lib/scan/post-list'
 
-/** The Scan page banner for a count saved on this phone. */
-export function countBanner(d:CountDraft):BannerText{
- const n=d.lines.length,lines=n+(n===1?' line':' lines')
- return {
-  title:d.pending?'Counting '+d.locationLabel+' may already have posted':'Counting '+d.locationLabel+" isn't finished",
-  detail:lines+' · '+(d.pending?'sent '+savedAt(d.sentAt??d.startedAt)+', no answer yet':'saved on this phone '+savedAt(d.startedAt)),
-  discardTitle:'Discard this count?',
-  discardBody:d.pending?'This count may already have posted. Discarding removes it from this phone only.':'The '+lines+' saved on this phone for '+d.locationLabel+' will be deleted.',
- }
-}
 const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
 export const locationLabelOf=(r:RecordRow)=>String(r.data.name||'Location')+(r.data.code?' · '+r.data.code:'')
 const skuLabel=(item:RecordRow)=>itemLabel(item)+' · '+item.data.sku
